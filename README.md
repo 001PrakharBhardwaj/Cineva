@@ -7,7 +7,7 @@ Everything runs on your own computer with free tools. No video is sent anywhere.
 
 1. Install Python 3.13 and Node.js 22 if you don't have them.
 2. Double-click `setup.bat` once. It downloads about 1 GB of free tools and models.
-3. Double-click `start.bat`. The editor opens at http://127.0.0.1:8000. Close the black window to stop it.
+3. Double-click `start.bat`. The editor opens at localhost. Close the black window to stop it.
 
 ## Where things are kept
 
