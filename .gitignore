@@ -1,0 +1,46 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / frontend build
+node_modules/
+dist/
+
+# Local application data and user media
+data/
+projects/
+test_media/
+evaluation/
+models/
+*.db
+*.sqlite
+*.sqlite3
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.onnx
+*.bin
+*.pt
+*.pth
+*.safetensors
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and OS/editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

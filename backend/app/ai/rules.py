@@ -1,0 +1,190 @@
+"""Plans an edit with fixed rules. Always available, and the base the local model improves on."""
+import re
+
+import numpy as np
+
+from ..schema import Caption, Clip, EditPlan, Options, Word, Zoom
+from ..validate import MIN_CLIP
+from .base import Analysis
+
+PACE = {  # shortest pause to cut, and breathing room left on each side of speech
+    "relaxed": (0.9, 0.25),
+    "normal": (0.55, 0.14),
+    "fast": (0.35, 0.08),
+}
+FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "er", "hmm", "mhm"}
+PUNCH = 1.14
+MAX_SHOT = 7.0  # change the framing at least this often
+
+
+def clean(word: str) -> str:
+    return re.sub(r"[^\w']", "", word).lower()
+
+
+def output_size(a: Analysis, aspect: str) -> tuple[int, int]:
+    m = a.media
+    short = min(1080, max(720, min(m.width, m.height)))
+    ratio = {"9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1.0, "original": m.width / m.height}[aspect]
+    w, h = (short, short / ratio) if ratio <= 1 else (short * ratio, short)
+    fit = min(1, 3840 / max(w, h))
+    return round(w * fit / 2) * 2, round(h * fit / 2) * 2
+
+
+def removals(a: Analysis, o: Options) -> list[tuple[float, float, str]]:
+    min_pause, pad = PACE[o.pace]
+    end = a.media.duration
+    quiet = a.quiet
+    if not quiet and a.words:  # noisy recording: fall back to gaps between words
+        stops = [0.0] + [w.end for w in a.words]
+        starts = [w.start for w in a.words] + [end]
+        quiet = list(zip(stops, starts))
+    cuts = []
+    for s, e in quiet:
+        if e - s < min_pause:
+            continue
+        s = 0.0 if s < 0.05 else s + pad
+        e = end if e > end - 0.05 else e - pad
+        cuts.append((s, e, "silence"))
+    if o.remove_fillers:
+        cuts += [(w.start, w.end, "filler") for w in a.words if clean(w.text) in FILLERS]
+    merged: list[tuple[float, float, str]] = []
+    for s, e, k in sorted(cuts):
+        if merged and s <= merged[-1][1] + 0.1:
+            ps, pe, pk = merged[-1]
+            merged[-1] = (ps, max(pe, e), "silence" if "silence" in (pk, k) else k)
+        elif e - s >= MIN_CLIP:
+            merged.append((s, e, k))
+    return merged
+
+
+def segments(a: Analysis, o: Options) -> list[tuple[float, float, str]]:
+    """Cover the whole video with kept and removed parts, in order."""
+    end, at, out = a.media.duration, 0.0, []
+    for s, e, k in removals(a, o):
+        s, e = max(s, at), min(e, end)
+        if s - at < MIN_CLIP:  # no sliver of video between two cuts
+            s = at
+        if end - e < MIN_CLIP:
+            e = end
+        if e - s < MIN_CLIP:
+            continue
+        if s > at:
+            out.append((at, s, "keep"))
+        out.append((s, e, k))
+        at = e
+    if end - at >= MIN_CLIP:
+        out.append((at, end, "keep"))
+    out = drop_scraps(out, a.words)
+    return out if any(k == "keep" for *_, k in out) else [(0.0, end, "keep")]
+
+
+def drop_scraps(parts, words: list[Word]):
+    """Remove short leftovers between cuts that hold no real word, such as a breath beside an "um"."""
+    mids = [(w.start + w.end) / 2 for w in words if clean(w.text) not in FILLERS]
+    if not mids:
+        return parts
+    out = []
+    for s, e, k in parts:
+        if k == "keep" and e - s < 0.7 and len(parts) > 1 and not any(s <= m <= e for m in mids):
+            k = "silence"
+        if out and k != "keep" and out[-1][2] != "keep":
+            out[-1] = (out[-1][0], e, "silence")
+        else:
+            out.append((s, e, k))
+    return out
+
+
+def split_long(parts, words: list[Word]):
+    """Split long kept parts where a sentence or phrase ends, so the framing can change there."""
+    out = []
+    for s, e, k in parts:
+        while k == "keep" and e - s > MAX_SHOT:
+            ends = [w for w in words if s + 2 < w.end < min(s + MAX_SHOT, e - 1.5)]
+            stops = [w for w in ends if w.text[-1] in ".?!,;:।"] or ends
+            if not stops:
+                break
+            out.append((s, stops[-1].end, k))
+            s = stops[-1].end
+        out.append((s, e, k))
+    return out
+
+
+def snap_words(words: list[Word], parts, fillers: bool) -> list[Word]:
+    """Whisper can stretch a word over a pause. Move such words onto the speech next to it."""
+    keeps = [(s, e) for s, e, k in parts if k == "keep"]
+    out = []
+    for w in words:
+        if fillers and clean(w.text) in FILLERS:
+            continue
+        mid = (w.start + w.end) / 2
+        if not any(s <= mid < e for s, e in keeps):
+            s, e = min(keeps, key=lambda r: max(r[0] - mid, mid - r[1]))
+            length = min(0.25, e - s)
+            w = Word(text=w.text, start=s, end=s + length) if mid < s else Word(text=w.text, start=e - length, end=e)
+        out.append(w)
+    return out
+
+
+def group_captions(words: list[Word], source: str, wide: bool) -> list[Caption]:
+    max_words, max_chars = (7, 38) if wide else (4, 20)
+    groups: list[list[Word]] = []
+    for w in words:
+        g = groups[-1] if groups else None
+        if (g is None or len(g) >= max_words or len(" ".join(x.text for x in g)) + len(w.text) >= max_chars
+                or w.start - g[-1].end > 0.6 or g[-1].text[-1] in ".?!।"):
+            groups.append([w])
+        else:
+            g.append(w)
+    return [Caption(id=f"t{i + 1}", source=source, words=g) for i, g in enumerate(groups)]
+
+
+def focus(a: Analysis, s: float, e: float) -> tuple[float, float]:
+    every = [f.face for f in a.frames if f.face]
+    near = [f.face for f in a.frames if f.face and s - 0.5 <= f.time <= e + 0.5] or every
+    if not near:
+        return 0.5, 0.5
+    x, y = np.median(np.array(near), axis=0)
+    return round(float(x), 3), round(float(y), 3)
+
+
+def notes(a: Analysis) -> list[str]:
+    out = []
+    if not a.media.has_audio:
+        out.append("This video has no sound, so no captions or pause cuts were made.")
+    elif not a.words:
+        out.append("No speech was found, so there are no captions.")
+    elif not a.quiet:
+        out.append("The background is noisy or constant, so pauses were found from the words instead.")
+    if a.frames:
+        if np.median([f.brightness for f in a.frames]) < 50:
+            out.append("The footage is dark. More light would improve the result.")
+        if np.median([f.sharpness for f in a.frames]) < 15:
+            out.append("The footage looks soft or out of focus.")
+        if not any(f.face for f in a.frames):
+            out.append("No face was found, so the crop stays in the centre.")
+    return out
+
+
+class RulesProvider:
+    name = "rules"
+
+    def create_edit_plan(self, a: Analysis, o: Options) -> EditPlan:
+        w, h = output_size(a, o.aspect)
+        parts = split_long(segments(a, o), a.words)
+        clips, close = [], False
+        for i, (s, e, k) in enumerate(parts):
+            x, y = focus(a, s, e)
+            level = PUNCH if o.zooms and close and k == "keep" else 1.0
+            if k == "keep" and e - s >= 1.2:  # alternate, but never flicker on very short parts
+                close = not close
+            clips.append(Clip(id=f"c{i + 1}", source=a.source, start=round(s, 3), end=round(e, 3), kind=k,
+                              enabled=k == "keep", zoom=Zoom(start=level, end=level), focus_x=x, focus_y=y))
+        return EditPlan(width=w, height=h, fps=max(24, min(30, round(a.media.fps))), show_captions=o.captions,
+                        clips=clips, captions=group_captions(snap_words(a.words, parts, o.remove_fillers),
+                                                             a.source, w > h), notes=notes(a))
+
+    def analyse_frames(self, frames):
+        raise NotImplementedError("Describing frames arrives in phase 2 and needs a local vision model")
+
+    def revise_edit_plan(self, plan, request):
+        raise NotImplementedError("Change requests in plain words arrive in phase 5")

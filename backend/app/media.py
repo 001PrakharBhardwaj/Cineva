@@ -1,0 +1,123 @@
+"""Inspection: metadata, sampled frames, scenes, loudness, faces and picture quality."""
+from dataclasses import dataclass
+from pathlib import Path
+
+import av
+import cv2
+import numpy as np
+
+from . import config, ffmpeg
+from .schema import Media
+
+RATE = 16000
+HOP = 0.02  # seconds per loudness reading
+
+
+class MediaError(ValueError):
+    pass
+
+
+def probe(path: Path) -> Media:
+    try:
+        with av.open(str(path)) as f:
+            if not f.streams.video:
+                raise MediaError("This file has no video in it")
+            v = f.streams.video[0]
+            if v.duration and v.time_base:
+                duration = float(v.duration * v.time_base)
+            elif f.duration:
+                duration = f.duration / av.time_base
+            else:
+                raise MediaError("Could not read how long this video is")
+            fps = float(v.average_rate or v.guessed_rate or 30)
+            has_audio = bool(f.streams.audio)
+    except av.FFmpegError as e:
+        raise MediaError("This file could not be opened as a video") from e
+    # Decode one frame with FFmpeg: it applies phone rotation, which the raw metadata does not.
+    first = path.parent / "first.jpg"
+    try:
+        ffmpeg.run(["-i", path, "-frames:v", 1, "-update", 1, first])
+        h, w = read_image(first).shape[:2]
+    except (ffmpeg.FFmpegError, OSError) as e:
+        raise MediaError("This video's picture could not be read") from e
+    finally:
+        first.unlink(missing_ok=True)
+    return Media(duration=round(duration, 3), width=w, height=h, fps=fps, has_audio=has_audio)
+
+
+def read_image(path: Path) -> np.ndarray:
+    # cv2.imread cannot open Windows paths with non-English letters.
+    img = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise OSError(f"Could not read {path.name}")
+    return img
+
+
+def extract_audio(path: Path, out: Path) -> np.ndarray:
+    ffmpeg.run(["-i", path, "-vn", "-ac", 1, "-ar", RATE, "-af", "aresample=async=1:first_pts=0",
+                "-f", "s16le", out])
+    return np.fromfile(out, np.int16).astype(np.float32) / 32768
+
+
+def extract_frames(path: Path, folder: Path, duration: float) -> list[tuple[float, Path]]:
+    """Sample at most ~240 small frames, however long the video is."""
+    folder.mkdir(exist_ok=True)
+    rate = min(2.0, 240 / max(duration, 1))
+    ffmpeg.run(["-i", path, "-vf", f"fps={rate:.5f},scale=640:640:force_original_aspect_ratio=decrease",
+                "-q:v", 4, folder / "%05d.jpg"])
+    return [((i + 0.5) / rate, p) for i, p in enumerate(sorted(folder.glob("*.jpg")))]
+
+
+def detect_scenes(path: Path) -> list[float]:
+    """Times where the picture cuts to a different shot."""
+    from scenedetect import ContentDetector, detect
+    return [round(s.seconds if hasattr(s, "seconds") else s.get_seconds(), 3)
+            for s, _ in detect(str(path), ContentDetector(), show_progress=False)][1:]
+
+
+def loudness(audio: np.ndarray) -> np.ndarray:
+    n = int(RATE * HOP)
+    frames = audio[: len(audio) // n * n].reshape(-1, n)
+    return 20 * np.log10(np.sqrt((frames ** 2).mean(axis=1)) + 1e-6)
+
+
+def quiet_ranges(db: np.ndarray, min_len: float) -> list[tuple[float, float]]:
+    """Quiet stretches, judged against this recording's own background noise."""
+    if len(db) < 10:
+        return []
+    floor, loud = np.percentile(db, 10), np.percentile(db, 95)
+    if loud < -55:  # an effectively silent track says nothing about where speech is
+        return []
+    if loud - floor < 10:  # steady noise or music: loudness cannot separate speech from pauses
+        return []
+    quiet = db < max(floor + 0.3 * (loud - floor), loud - 45)
+    edges = np.flatnonzero(np.diff(np.r_[0, quiet.astype(np.int8), 0]))
+    return [(a * HOP, b * HOP) for a, b in zip(edges[::2], edges[1::2]) if (b - a) * HOP >= min_len]
+
+
+@dataclass
+class FrameInfo:
+    time: float
+    face: tuple[float, float] | None  # centre, as fractions of width and height
+    brightness: float
+    sharpness: float
+
+
+def look_at_frames(frames: list[tuple[float, Path]]) -> list[FrameInfo]:
+    det = None
+    if config.FACE_MODEL.exists():
+        det = cv2.FaceDetectorYN.create(str(config.FACE_MODEL), "", (320, 320), 0.7)
+    out = []
+    for t, p in frames:
+        img = read_image(p)
+        h, w = img.shape[:2]
+        face = None
+        if det is not None:
+            det.setInputSize((w, h))
+            found = det.detect(img)[1]
+            if found is not None:
+                x, y, fw, fh = max(found, key=lambda f: f[2] * f[3])[:4]
+                face = (float(np.clip((x + fw / 2) / w, 0, 1)), float(np.clip((y + fh / 2) / h, 0, 1)))
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        out.append(FrameInfo(t, face, float(gray.mean()), float(cv2.Laplacian(gray, cv2.CV_64F).var())))
+    return out

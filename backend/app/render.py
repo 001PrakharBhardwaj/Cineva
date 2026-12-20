@@ -1,0 +1,153 @@
+"""Performs an edit plan with FFmpeg. Makes no editing decisions."""
+import os
+import shutil
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from . import ffmpeg
+from .schema import Clip, EditPlan, Media
+
+AUDIO_RATE = 48000
+WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
+
+
+def even(x: float) -> int:
+    return max(2, int(x // 2) * 2)
+
+
+def frames_of(c: Clip, fps: int) -> int:
+    return max(1, round((c.end - c.start) * fps))
+
+
+def video_filter(c: Clip, m: Media, p: EditPlan) -> str:
+    W, H, n = p.width, p.height, frames_of(c, p.fps)
+    ratio = W / H
+    cw, ch = min(m.width, m.height * ratio), min(m.height, m.width / ratio)
+    still = c.zoom.start == c.zoom.end
+    z = c.zoom.start if still else 1.0
+    cw, ch = cw / z, ch / z
+    x = min(max(c.focus_x * m.width - cw / 2, 0), m.width - cw)
+    y = min(max(c.focus_y * m.height - ch * 0.42, 0), m.height - ch)
+    f = [f"fps={p.fps}", f"crop={even(cw)}:{even(ch)}:{int(x)}:{int(y)}"]
+    if still:
+        f.append(f"scale={W}:{H}:flags=bicubic:out_range=tv")
+    else:
+        # zoompan moves in whole pixels, so work at double size to keep the push smooth.
+        fx, fy = (c.focus_x * m.width - x) / cw, (c.focus_y * m.height - y) / ch
+        a, b = c.zoom.start, c.zoom.end
+        f += [f"scale={W * 2}:{H * 2}:flags=bicubic:out_range=tv",
+              f"zoompan=z='{a}+({b - a:.4f})*on/{n}':x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}'"
+              f":d=1:s={W}x{H}:fps={p.fps}"]
+    return ",".join([*f, "setsar=1", "format=yuv420p", "tpad=stop_mode=clone:stop_duration=1"])
+
+
+def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path) -> None:
+    n = frames_of(c, p.fps)
+    length = n / p.fps
+    args = ["-ss", f"{c.start:.3f}", "-t", f"{c.end - c.start + 0.5:.3f}", "-i", src]
+    if not m.has_audio:
+        args += ["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"]
+    fade = min(0.012, length / 4)  # removes the click a hard audio cut makes
+    audio = (f"aresample={AUDIO_RATE}:async=1:first_pts=0,aformat=channel_layouts=stereo,apad,"
+             f"atrim=0:{length:.6f},afade=t=in:d={fade:.4f},afade=t=out:st={length - fade:.4f}:d={fade:.4f}")
+    args += ["-map", "0:v:0", "-map", "0:a:0" if m.has_audio else "1:a:0", "-vf", video_filter(c, m, p),
+             "-af", audio, "-frames:v", n, "-threads", 4, "-c:v", "libx264", "-preset", "ultrafast", "-crf", 14,
+             "-c:a", "pcm_s16le", out]
+    ffmpeg.run(args)
+
+
+def ass_time(t: float) -> str:
+    cs = max(0, round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
+
+
+def escape(text: str) -> str:
+    # Braces and backslashes are commands in the caption format.
+    return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
+    """Place each caption on the output timeline, with the spoken word lit up."""
+    spans, at = [], 0.0
+    for c in p.clips:
+        if c.enabled:
+            spans.append((c, at))
+            at += frames_of(c, p.fps) / p.fps
+    total, shown = at, []
+    for cap in p.captions:
+        words = []
+        for w in cap.words:
+            mid = (w.start + w.end) / 2
+            for c, offset in spans:
+                if c.source == cap.source and c.start <= mid <= c.end:
+                    words.append((offset + max(w.start, c.start) - c.start, offset + min(w.end, c.end) - c.start, w.text))
+                    break
+        if words:
+            shown.append((sorted(words, key=lambda x: x[0]), cap.highlight))
+    shown.sort(key=lambda s: s[0][0][0])
+    out = []
+    for i, (words, strong) in enumerate(shown):
+        limit = shown[i + 1][0][0][0] if i + 1 < len(shown) else total
+        last = min(words[-1][1] + 0.35, limit)
+        colour = r"\1c&H4DD2FF&" if not strong else r"\1c&H66FF7A&"
+        for j, (s, _, _) in enumerate(words):
+            e = words[j + 1][0] if j + 1 < len(words) else last
+            if e - s < 0.01:
+                continue
+            text = " ".join(f"{{{colour}}}{escape(t)}{{\\r}}" if k == j else escape(t)
+                            for k, (_, _, t) in enumerate(words))
+            out.append((s, e, text))
+    return out
+
+
+def write_captions(p: EditPlan, path: Path) -> None:
+    short, tall = min(p.width, p.height), p.height > p.width
+    size = round(short * (0.085 if tall else 0.065))
+    margin = round(p.height * (0.24 if tall else 0.07))
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {p.width}
+PlayResY: {p.height}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Default,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{size * 0.07:.1f},0,2,{round(p.width * .07)},{round(p.width * .07)},{margin},1
+
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+"""
+    body = "".join(f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in caption_lines(p))
+    path.write_text(head + body, encoding="utf-8")
+
+
+def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progress=lambda f: None) -> None:
+    """Render clip by clip, so long videos never have to fit in memory."""
+    work = folder / "work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    try:
+        clips = [c for c in p.clips if c.enabled]
+        with ThreadPoolExecutor(WORKERS) as pool:
+            jobs = [pool.submit(render_clip, c, folder / c.source, media[c.source], p, work / f"{i:05}.mkv")
+                    for i, c in enumerate(clips)]
+            try:
+                for done, j in enumerate(as_completed(jobs), 1):
+                    j.result()
+                    progress(0.8 * done / len(jobs))
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
+        (work / "list.txt").write_text("".join(f"file '{i:05}.mkv'\n" for i in range(len(clips))))
+        args = ["-f", "concat", "-i", "list.txt"]
+        if p.show_captions and p.captions:
+            write_captions(p, work / "captions.ass")
+            args += ["-vf", "ass=captions.ass"]
+        if any(media[c.source].has_audio for c in clips):
+            args += ["-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample={AUDIO_RATE}"]
+        ffmpeg.run([*args, "-c:v", "libx264", "-preset", "veryfast", "-crf", 20, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "out.mp4"], cwd=work)
+        os.replace(work / "out.mp4", out)
+        progress(1.0)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

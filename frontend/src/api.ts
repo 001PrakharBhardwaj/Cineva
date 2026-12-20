@@ -1,0 +1,58 @@
+export type Options = {
+  aspect: '9:16' | '16:9' | '1:1' | 'original'
+  captions: boolean
+  zooms: boolean
+  remove_fillers: boolean
+  pace: 'relaxed' | 'normal' | 'fast'
+  language: string | null
+}
+export type Project = {
+  id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
+  progress: number; error: string | null; rendered: number | null; media: { duration: number } | null
+}
+export type Clip = {
+  id: string; source: string; start: number; end: number; enabled: boolean
+  kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number
+}
+export type Word = { text: string; start: number; end: number }
+export type Caption = { id: string; source: string; words: Word[]; highlight: boolean }
+export type Plan = {
+  version: 1; width: number; height: number; fps: number; show_captions: boolean
+  clips: Clip[]; captions: Caption[]; planned_by: string; notes: string[]
+}
+export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string }[] }
+export type System = {
+  ollama_running: boolean; model: string; model_ready: boolean; speech_ready: boolean; free_disk_gb: number
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let r: Response
+  try {
+    r = await fetch('/api' + path, init)
+  } catch {
+    throw new Error('The editor is not running. Start it again with start.bat.')
+  }
+  if (!r.ok) {
+    const body = await r.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `The editor refused this (error ${r.status}).`)
+  }
+  return r.status === 204 ? (undefined as T) : r.json()
+}
+
+export const api = {
+  system: () => call<System>('/system'),
+  projects: () => call<Project[]>('/projects'),
+  create(file: File, options: Options) {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('options', JSON.stringify(options))
+    return call<Project>('/projects', { method: 'POST', body })
+  },
+  remove: (id: string) => call<void>(`/projects/${id}`, { method: 'DELETE' }),
+  retry: (id: string) => call<Project>(`/projects/${id}/retry`, { method: 'POST' }),
+  plan: (id: string, number?: number) => call<SavedPlan>(`/projects/${id}/plan${number ? `?number=${number}` : ''}`),
+  savePlan: (id: string, plan: Plan) =>
+    call<Project>(`/projects/${id}/plan`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plan),
+    }),
+}
