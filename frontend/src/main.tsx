@@ -36,7 +36,7 @@ function App() {
   return (
     <div className="app">
       <nav aria-label="Your videos">
-        <h1>AI video editor</h1>
+        <h1>Cineva</h1>
         <button className={project ? '' : 'primary'} onClick={() => setOpen(undefined)}>New video</button>
         <ul>
           {projects.map((p) => (

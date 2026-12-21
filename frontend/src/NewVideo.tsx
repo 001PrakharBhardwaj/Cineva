@@ -1,81 +1,198 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type Options, type Project } from './api'
 
 const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'],
   ['te', 'Telugu'], ['mr', 'Marathi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
   ['pt', 'Portuguese'], ['ar', 'Arabic'], ['ja', 'Japanese']]
+const VISUAL = /\.(mp4|mov|mkv|webm|avi|m4v|jpe?g|png|webp|bmp)$/i
+const SOUND = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i
+const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
+
+/** A small preview of a chosen file, made in the browser: nothing is sent yet. */
+function Preview({ file }: { file: File }) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    const u = URL.createObjectURL(file)
+    setUrl(u)
+    return () => URL.revokeObjectURL(u)
+  }, [file])
+  if (!url) return <span className="thumb" />
+  return isPhoto(file)
+    ? <img className="thumb" src={url} alt="" />
+    : <video className="thumb" src={url + '#t=1'} muted preload="metadata" />
+}
 
 export function NewVideo({ created }: { created: (p: Project) => void }) {
   const [file, setFile] = useState<File>()
+  const [files, setFiles] = useState<File[]>([])
+  const [music, setMusic] = useState<File>()
   const [over, setOver] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [o, setO] = useState<Options>({
-    aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal', language: null,
+    mode: 'talking', aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal',
+    language: null, length: 30, keep_sound: true,
   })
+  const montage = o.mode === 'montage'
+
+  function add(list: FileList | null) {
+    if (!list?.length) return
+    if (!montage) {
+      setFile(list[0])
+      return
+    }
+    const all = [...list]
+    const song = all.find((f) => SOUND.test(f.name))
+    if (song) setMusic(song)
+    const picked = all.filter((f) => VISUAL.test(f.name))
+    const skipped = all.length - picked.length - (song ? 1 : 0)
+    setError(skipped ? `${skipped} file(s) were not videos, photos or music, so they were skipped.` : '')
+    // Phones name files by the time they were taken, so name order is usually the order things happened.
+    setFiles((now) => [...now, ...picked.filter((f) => !now.some((x) => x.name === f.name && x.size === f.size))]
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))
+  }
+
+  function move(i: number, by: number) {
+    const next = [...files]
+    ;[next[i], next[i + by]] = [next[i + by], next[i]]
+    setFiles(next)
+  }
 
   async function start(e: React.FormEvent) {
     e.preventDefault()
-    if (!file) return
     setSending(true)
     setError('')
     try {
-      created(await api.create(file, o))
+      created(montage ? await api.createMontage(files, music, o) : await api.create(file!, o))
     } catch (e) {
       setError((e as Error).message)
       setSending(false)
     }
   }
 
-  const check = (key: 'captions' | 'zooms' | 'remove_fillers', label: string) => (
+  const check = (key: 'captions' | 'zooms' | 'remove_fillers' | 'keep_sound', label: string) => (
     <label className="check">
       <input type="checkbox" checked={o[key]} onChange={(e) => setO({ ...o, [key]: e.target.checked })} /> {label}
     </label>
   )
+  const ready = montage ? files.length > 0 : !!file
+  const size = (montage ? files : file ? [file] : []).reduce((n, f) => n + f.size, 0) + (montage && music ? music.size : 0)
 
   return (
     <form className="new" onSubmit={start}>
-      <h2>Edit a talking video</h2>
-      <p className="lead">Choose a video of one person speaking. The editor cuts the pauses, frames the speaker and adds captions.</p>
+      <div className="toggle modes" role="group" aria-label="What are you making?">
+        <button type="button" aria-pressed={!montage} onClick={() => setO({ ...o, mode: 'talking' })}>Talking video</button>
+        <button type="button" aria-pressed={montage} onClick={() => setO({ ...o, mode: 'montage' })}>Montage of clips and photos</button>
+      </div>
+      <h2>{montage ? 'Make a montage' : 'Edit a talking video'}</h2>
+      <p className="lead">
+        {montage
+          ? 'Choose videos and photos from a trip or an event, and a song if you like. The editor picks the best moments and cuts them to the beat.'
+          : 'Choose a video of one person speaking. The editor cuts the pauses, frames the speaker and adds captions.'}
+      </p>
       <label
         className={'drop' + (over ? ' over' : '')}
         onDragOver={(e) => { e.preventDefault(); setOver(true) }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]) }}
+        onDrop={(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files) }}
       >
-        <input type="file" accept="video/*,.mkv" onChange={(e) => e.target.files?.[0] && setFile(e.target.files[0])} />
-        <strong>{file ? file.name : 'Drop a video here, or click to choose'}</strong>
-        <span>{file ? `${(file.size / 1e6).toFixed(1)} MB. Click to choose another.` : 'Your video stays on this computer.'}</span>
+        <input
+          key={o.mode} type="file" multiple={montage}
+          accept={montage ? 'video/*,image/*,audio/*,.mkv' : 'video/*,.mkv'}
+          onChange={(e) => { add(e.target.files); e.target.value = '' }}
+        />
+        <strong>
+          {montage
+            ? files.length ? `${files.length} file(s) chosen. Drop or click to add more` : 'Drop videos and photos here, or click to choose'
+            : file ? file.name : 'Drop a video here, or click to choose'}
+        </strong>
+        <span>{size ? `${(size / 1e6).toFixed(1)} MB. ` : ''}Your files stay on this computer.</span>
       </label>
+
+      {montage && files.length > 0 && (
+        <ol className="chosen" aria-label="Chosen files, in the order they will appear">
+          {files.map((f, i) => (
+            <li key={f.name + f.size}>
+              <Preview file={f} />
+              <span className="name">{f.name}</span>
+              <button type="button" aria-label={`Move ${f.name} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+              <button type="button" aria-label={`Move ${f.name} later`} disabled={i === files.length - 1} onClick={() => move(i, 1)}>↓</button>
+              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}>✕</button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {montage && (
+        <div className="song">
+          <strong>Music</strong>
+          <span className="name">{music ? music.name : 'No song chosen. The clips keep their own sound.'}</span>
+          <label className="button">
+            {music ? 'Change' : 'Choose a song'}
+            <input type="file" accept="audio/*" hidden onChange={(e) => { if (e.target.files?.[0]) setMusic(e.target.files[0]); e.target.value = '' }} />
+          </label>
+          {music && <button type="button" onClick={() => setMusic(undefined)}>Remove</button>}
+        </div>
+      )}
+      {montage && <p className="hint">Use music you have the right to use. The song is never uploaded anywhere.</p>}
+
       <div className="fields">
         <label>Shape
           <select value={o.aspect} onChange={(e) => setO({ ...o, aspect: e.target.value as Options['aspect'] })}>
             <option value="9:16">Vertical 9:16 (Reels, Shorts)</option>
             <option value="16:9">Wide 16:9 (YouTube)</option>
             <option value="1:1">Square 1:1</option>
-            <option value="original">Same as the original</option>
+            <option value="original">Same as the {montage ? 'first file' : 'original'}</option>
           </select>
         </label>
         <label>Pace
           <select value={o.pace} onChange={(e) => setO({ ...o, pace: e.target.value as Options['pace'] })}>
-            <option value="relaxed">Relaxed: cut long pauses only</option>
-            <option value="normal">Normal</option>
-            <option value="fast">Fast: cut almost every pause</option>
+            {montage ? (
+              <>
+                <option value="relaxed">Relaxed: long shots</option>
+                <option value="normal">Normal</option>
+                <option value="fast">Fast: quick cuts</option>
+              </>
+            ) : (
+              <>
+                <option value="relaxed">Relaxed: cut long pauses only</option>
+                <option value="normal">Normal</option>
+                <option value="fast">Fast: cut almost every pause</option>
+              </>
+            )}
           </select>
         </label>
-        <label>Spoken language
-          <select value={o.language ?? ''} onChange={(e) => setO({ ...o, language: e.target.value || null })}>
-            {LANGUAGES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-          </select>
-        </label>
+        {montage ? (
+          <label>Length
+            <select value={o.length} onChange={(e) => setO({ ...o, length: Number(e.target.value) })}>
+              {[15, 30, 45, 60, 90].map((n) => <option key={n} value={n}>About {n} seconds</option>)}
+            </select>
+          </label>
+        ) : (
+          <label>Spoken language
+            <select value={o.language ?? ''} onChange={(e) => setO({ ...o, language: e.target.value || null })}>
+              {LANGUAGES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
       <div className="checks">
-        {check('captions', 'Add captions')}
-        {check('zooms', 'Add zooms')}
-        {check('remove_fillers', 'Cut “um” and “uh”')}
+        {montage ? (
+          <>
+            {check('zooms', 'Add slow zooms')}
+            {music && check('keep_sound', 'Keep the clips’ own sound, quietly, under the song')}
+          </>
+        ) : (
+          <>
+            {check('captions', 'Add captions')}
+            {check('zooms', 'Add zooms')}
+            {check('remove_fillers', 'Cut “um” and “uh”')}
+          </>
+        )}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary big" disabled={!file || sending}>{sending ? 'Copying the video…' : 'Auto edit'}</button>
+      <button className="primary big" disabled={!ready || sending}>
+        {sending ? 'Copying the files…' : montage ? 'Make montage' : 'Auto edit'}
+      </button>
     </form>
   )
 }

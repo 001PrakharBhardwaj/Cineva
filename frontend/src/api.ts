@@ -1,24 +1,31 @@
 export type Options = {
+  mode: 'talking' | 'montage'
   aspect: '9:16' | '16:9' | '1:1' | 'original'
   captions: boolean
   zooms: boolean
   remove_fillers: boolean
   pace: 'relaxed' | 'normal' | 'fast'
   language: string | null
+  length: number
+  keep_sound: boolean
 }
+export type ProjectFile = { file: string; name: string; kind: 'video' | 'photo' | 'music' }
 export type Project = {
   id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
-  progress: number; error: string | null; rendered: number | null; media: { duration: number } | null
+  progress: number; error: string | null; rendered: number | null; footage: number | null
+  source: string; files: ProjectFile[] | null
 }
 export type Clip = {
   id: string; source: string; start: number; end: number; enabled: boolean
   kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number
+  volume: number; fade_in: boolean; fade_out: boolean
 }
+export type Music = { source: string; start: number; volume: number; beats: number[] }
 export type Word = { text: string; start: number; end: number }
 export type Caption = { id: string; source: string; words: Word[]; highlight: boolean }
 export type Plan = {
   version: 1; width: number; height: number; fps: number; show_captions: boolean
-  clips: Clip[]; captions: Caption[]; planned_by: string; notes: string[]
+  clips: Clip[]; captions: Caption[]; music: Music | null; planned_by: string; notes: string[]
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string }[] }
 export type System = {
@@ -45,6 +52,13 @@ export const api = {
   create(file: File, options: Options) {
     const body = new FormData()
     body.append('file', file)
+    body.append('options', JSON.stringify(options))
+    return call<Project>('/projects', { method: 'POST', body })
+  },
+  createMontage(files: File[], music: File | undefined, options: Options) {
+    const body = new FormData()
+    for (const f of files) body.append('files', f)
+    if (music) body.append('music', music)
     body.append('options', JSON.stringify(options))
     return call<Project>('/projects', { method: 'POST', body })
   },
