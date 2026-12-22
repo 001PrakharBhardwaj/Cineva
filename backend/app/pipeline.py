@@ -9,6 +9,7 @@ from pathlib import Path
 from . import config, db, media, speech
 from .ai import Analysis, choose_provider
 from .ai.montage import Song
+from .ai.request import Request, apply, describe, finish, fit
 from .ffmpeg import FFmpegError
 from .render import render
 from .schema import EditPlan, Media, Options
@@ -87,6 +88,22 @@ def analyse_montage(folder: Path, files: list[dict], stage=lambda name, f: None)
         shutil.rmtree(work, ignore_errors=True)
 
 
+def read(o: Options, provider, stage) -> tuple[Options, Request | None]:
+    """Turn the user's request, if any, into settings. The form's choices are used for anything it does not say."""
+    if not o.prompt or not o.prompt.strip():
+        return o, None
+    stage("Reading your request", 0.51)
+    r = fit(provider.read_request(o.prompt), o.mode)
+    return apply(r, o), r
+
+
+def finished(plan: EditPlan, r: Request | None, mode) -> EditPlan:
+    if r is not None:
+        plan = finish(plan, r)
+        plan.notes = describe(r, mode) + plan.notes
+    return plan
+
+
 def _run(id: str, plan_first: bool) -> None:
     def stage(name: str, f: float):
         db.update(id, stage=name, progress=round(f, 3))
@@ -103,8 +120,10 @@ def _run(id: str, plan_first: bool) -> None:
             db.update(id, media=json.dumps({k: v.model_dump() for k, v in found.items()}))
             timings["analyse"] = round(time.perf_counter() - t, 1)
             t = time.perf_counter()
+            provider = choose_provider()
+            o, request = read(o, provider, stage)
             stage("Planning the edit", 0.52)
-            plan = choose_provider().create_montage_plan(items, song, o)
+            plan = finished(provider.create_montage_plan(items, song, o), request, o.mode)
             validate_plan(plan, found)
             number, all_media = db.save_plan(id, plan.model_dump_json()), found
             timings["plan"] = round(time.perf_counter() - t, 1)
@@ -115,8 +134,10 @@ def _run(id: str, plan_first: bool) -> None:
             db.update(id, media=a.media.model_dump_json())
             timings["analyse"] = round(time.perf_counter() - t, 1)
             t = time.perf_counter()
+            provider = choose_provider()
+            o, request = read(o, provider, stage)
             stage("Planning the edit", 0.52)
-            plan = choose_provider().create_edit_plan(a, o)
+            plan = finished(provider.create_edit_plan(a, o), request, o.mode)
             validate_plan(plan, {p["source"]: a.media})
             number, all_media = db.save_plan(id, plan.model_dump_json()), {p["source"]: a.media}
             timings["plan"] = round(time.perf_counter() - t, 1)

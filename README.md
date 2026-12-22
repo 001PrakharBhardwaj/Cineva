@@ -6,6 +6,10 @@ Two ways to edit, both automatic:
 - **Montage:** give it videos and photos from a trip or an event, and a song if you like. It picks the best moments, leaves
   out dark, blurry and shaky footage, and cuts the shots on the beat of the song.
 
+For either one you can also describe what you want in your own words, such as "30 seconds, cinematic, start with the
+best shot" or "under a minute, fast, big captions at the top". The editor understands length, pace, shape, colour
+look, captions and zooms, and tells you plainly about anything it can't do yet.
+
 Everything runs on your own computer with free tools. No video is sent anywhere.
 
 ## Start
@@ -44,7 +48,7 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | --- | --- |
 | Read the files: size, shots, loudness, faces, quality, shake, the beat of a song | `backend/app/media.py` |
 | Turn speech into timed words | `backend/app/speech.py` |
-| Decide the edit, with rules or a local model. Montages: `ai/montage.py` | `backend/app/ai/` |
+| Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py` | `backend/app/ai/` |
 | The edit plan format | `backend/app/schema.py` |
 | Check the plan before using it | `backend/app/validate.py` |
 | Make the video with FFmpeg | `backend/app/render.py` |
@@ -59,7 +63,7 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - [x] Phase 0: setup
 - [x] Phase 1: talking videos (still to do: check it on 10 to 20 real recordings)
 - [x] Phase 2: several clips and photos, with music (still to do: check it on real trip and event footage)
-- [ ] Phase 3: editing from a written request
+- [x] Phase 3: editing from a written request
 - [ ] Phase 4: copying the style of a reference video
 - [ ] Phase 5: change requests in plain words
 - [ ] Phase 6: polish
@@ -72,6 +76,11 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
   so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
 - Montages have no captions, and speech in the clips is not transcribed.
+- Written requests: fixed rules read clear words (lengths, "warm", "no captions"). The local model only adds a pace and
+  a colour look from a mood or occasion ("a gym edit", "like an old movie"). Requests about what is *in* the shots
+  ("start with the beach") can't be followed yet.
+- Shortening a talking video to a length relies on the local model to judge which sentences matter. Without it, only
+  greetings and sign-offs are cut. A small model sometimes misjudges, so check what was cut: you can tick it back.
 - The first montage with music after starting the editor takes about 15 seconds longer while the beat finder warms up.
 - Montages use the order you give the files. Phone files are named by time, so the page sorts them by name to start with.
 

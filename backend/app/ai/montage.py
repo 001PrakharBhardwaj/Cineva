@@ -171,7 +171,9 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     score_range = sharp_range(items)
     quality = {a.source: float(np.percentile(frame_scores(a.frames, score_range), 75)) if a.frames else 0.0
                for a in items}
-    poor = [a for a in items if quality[a.source] < POOR]
+    # Photos are chosen on purpose, and a clear sky has no fine detail, so only an unusable photo is left out.
+    unusable = lambda a: (a.media.kind == "photo" and bool(a.frames) and not 20 <= a.frames[0].brightness <= 240)
+    poor = [a for a in items if unusable(a) or (a.media.kind == "video" and quality[a.source] < POOR)]
     if len(poor) < len(items):
         items = [a for a in items if a not in poor]
     else:
@@ -183,7 +185,7 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     frames, song_start = shot_lengths(target, o.pace, song, fps)
     counts = share(items, len(frames))
 
-    clips, at, notes = [], 0, []
+    clips, at, notes, value = [], 0, [], []
     for a, n in zip(items, counts):
         if n == 0:
             continue
@@ -195,14 +197,20 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
             zoom = (Zoom(start=1.0, end=DRIFT) if len(clips) % 2 == 0 else Zoom(start=DRIFT, end=1.0)) if o.zooms else Zoom()
             clips.append(Clip(id=f"c{len(clips) + 1}", source=a.source, start=0, end=round(e, 4), zoom=zoom,
                               focus_x=x, focus_y=y, volume=0))
+            value.append(quality[a.source])
             continue
-        for s, e, _ in pick_windows(a, [m / fps for m in mine], score_range):
+        for s, e, v in pick_windows(a, [m / fps for m in mine], score_range):
+            value.append(v)
             x, y = focus_in(a.frames, s, e)
             zoom = Zoom(start=1.0, end=PUSH) if o.zooms and len(clips) % 2 == 0 else Zoom()
             clips.append(Clip(id=f"c{len(clips) + 1}", source=a.source, start=round(s, 4), end=round(e, 4),
                               zoom=zoom, focus_x=x, focus_y=y, volume=1.0))
     if not clips:
         raise ValueError("None of these files had anything usable in them")
+    if o.open_with_best and len(clips) > 1:
+        # Every shot lasts whole beats, so moving one keeps the cuts on the beat.
+        clips.insert(0, clips.pop(int(np.argmax(value))))
+        notes.append("The strongest shot was moved to the start.")
     clips[0].fade_in = clips[-1].fade_out = True
 
     music = None

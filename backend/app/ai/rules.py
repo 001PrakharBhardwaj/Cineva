@@ -165,6 +165,51 @@ def notes(a: Analysis) -> list[str]:
     return out
 
 
+LEEWAY = 0.5  # seconds over the asked length that are not worth cutting a sentence for
+SMALL_TALK = re.compile(r"\b(hi|hello|hey|welcome|subscribe|like and|follow (me|us)|comment below|thanks for watching|"
+                        r"thank you for watching|see you|bye|my name is|in this video)\b", re.I)
+
+
+def importance_by_rules(sentence_text: str) -> int:
+    """Without a local model only greetings and sign-offs can be judged as less important."""
+    return 1 if SMALL_TALK.search(sentence_text) else 3
+
+
+def shorten(plan: EditPlan, scored: list[tuple[float, float, int]], target: float, can_judge: bool) -> None:
+    """Cut the least important spoken parts until the video fits in target seconds.
+
+    scored holds (start, end, importance) for every sentence, in source seconds.
+    """
+    on = lambda: [c for c in plan.clips if c.enabled]
+    kept = sum(c.end - c.start for c in on())
+    if kept <= target + LEEWAY:
+        return
+
+    def value(c: Clip) -> int:
+        inside = [v for s, e, v in scored if c.start <= (s + e) / 2 < c.end]
+        return max(inside) if inside else 3
+
+    dropped = 0
+    while kept > target + LEEWAY and len(on()) > 1:
+        least = min(value(c) for c in on())
+        if not can_judge and least >= 3:  # without a model, only greetings and sign-offs are known to matter less
+            break
+        same = [c for c in on() if value(c) == least]
+        # Among equally important parts, cut the shortest one that is enough, so no more is lost than needed.
+        enough = [c for c in same if kept - (c.end - c.start) <= target + LEEWAY]
+        c = min(enough, key=lambda c: c.end - c.start) if enough else max(same, key=lambda c: c.end - c.start)
+        c.enabled = False
+        kept -= c.end - c.start
+        dropped += 1
+    if dropped:
+        plan.notes.append(f"To fit {target:.0f} seconds, {dropped} less important part(s) were cut. "
+                          "Tick them again in the list to bring them back.")
+    if kept > target + LEEWAY:
+        plan.notes.append(f"The video is {kept:.0f} seconds, longer than the {target:.0f} you asked for. "
+                          + ("" if can_judge else "With the local AI model running, the editor can judge which sentences "
+                             "matter least and cut more."))
+
+
 class RulesProvider:
     name = "rules"
 
@@ -179,13 +224,23 @@ class RulesProvider:
                 close = not close
             clips.append(Clip(id=f"c{i + 1}", source=a.source, start=round(s, 3), end=round(e, 3), kind=k,
                               enabled=k == "keep", zoom=Zoom(start=level, end=level), focus_x=x, focus_y=y))
-        return EditPlan(width=w, height=h, fps=max(24, min(30, round(a.media.fps))), show_captions=o.captions,
+        plan = EditPlan(width=w, height=h, fps=max(24, min(30, round(a.media.fps))), show_captions=o.captions,
                         clips=clips, captions=group_captions(snap_words(a.words, parts, o.remove_fillers),
                                                              a.source, w > h), notes=notes(a))
+        if o.trim_to:
+            from .ollama import say, sentences
+            scored = [(s[0].words[0].start, s[-1].words[-1].end, importance_by_rules(say(s)))
+                      for s in sentences(plan.captions)]
+            shorten(plan, scored, o.trim_to, can_judge=False)
+        return plan
 
     def create_montage_plan(self, items: list[Analysis], song, o: Options) -> EditPlan:
         from .montage import plan_montage
         return plan_montage(items, song, o)
+
+    def read_request(self, prompt: str):
+        from .request import rules_request
+        return rules_request(prompt)
 
     def analyse_frames(self, frames):
         raise NotImplementedError("Describing frames needs a local vision model, which is not installed")

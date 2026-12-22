@@ -5,6 +5,7 @@ best ones into zooms and highlights, so a wrong answer cannot break a render.
 """
 import json
 import logging
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel
@@ -12,21 +13,40 @@ from pydantic import BaseModel
 from .. import config
 from ..schema import Caption, EditPlan, Options, Zoom
 from .base import Analysis
-from .rules import RulesProvider
+from .request import Request, merge, rules_request
+from .rules import RulesProvider, importance_by_rules, shorten
 
 log = logging.getLogger(__name__)
 BATCH = 40
-PROMPT = """You edit short talking videos. Score how much each numbered sentence matters to a viewer.
+PROMPT = """You edit short talking videos. Score how much each numbered sentence matters to a viewer who wants the point of the video.
 
-5 = the one thing they will remember: a surprising fact, a big result, strong emotion, the punchline
-4 = a key point
-3 = useful detail
-2 = background
-1 = greetings, filler, small talk, "like and subscribe"
+5 = the core idea itself: what the video teaches, shows or reveals, or a surprising fact or result
+4 = a key detail that supports the core idea, such as how it works or why it matters
+3 = useful context or a setup line
+2 = calls to action, "try it", "let me know", "tell me", wrap-ups
+1 = greetings, introductions, filler, small talk, "like and subscribe"
 
-Most sentences are 1 to 3. Score every sentence, in order.
+Judge what each sentence says, not where it comes. Score every sentence, in order.
 
 """
+READ = """A user describes the video they want. Choose the editing pace and colour look that suit it.
+
+If the request names a mood, occasion or style, choose what suits it. For example: a gym or sports edit suits
+fast; a meditation, wedding or nature video suits relaxed; an old movie suits black_and_white; a horror or night
+mood suits moody; summer or nostalgia suits warm; a party or kids' event suits vivid.
+If the request gives no mood, occasion or style for one of them, answer "not mentioned" for that one.
+Requests such as "make it look nice" or "30 seconds for Instagram" say nothing about pace or look.
+
+pace: fast, relaxed, normal, or not mentioned.
+look: warm, cool, cinematic, bright, moody, black_and_white, vivid, none (natural colours), or not mentioned.
+
+Request: """
+
+
+class Reading(BaseModel):
+    """What the model is asked. "not mentioned" is a real choice, which small models handle better than null."""
+    pace: Literal["not mentioned", "fast", "relaxed", "normal"]
+    look: Literal["not mentioned", "none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid"]
 
 
 class Score(BaseModel):
@@ -71,31 +91,64 @@ class OllamaProvider(RulesProvider):
     def available(self) -> bool:
         return self.model in (self.models() or [])
 
-    def pick(self, lines: list[str]) -> list[int]:
-        """The most important lines: at most one in four, best first."""
-        prompt = PROMPT + "\n".join(f"{i}: {line}" for i, line in enumerate(lines))
+    def ask(self, prompt: str, schema: type[BaseModel]):
         r = httpx.post(f"{self.url}/api/chat", timeout=300, json={
-            "model": self.model, "stream": False, "think": False, "format": Scores.model_json_schema(),
+            "model": self.model, "stream": False, "think": False, "format": schema.model_json_schema(),
             "options": {"temperature": 0, "num_ctx": 4096}, "messages": [{"role": "user", "content": prompt}]})
         r.raise_for_status()
-        scores = Scores.model_validate(json.loads(r.json()["message"]["content"])).scores
-        good = {s.sentence: s.score for s in scores if 0 <= s.sentence < len(lines) and s.score >= 4}
-        return sorted(good, key=lambda i: (-good[i], i))[:max(1, len(lines) // 4)]
+        return schema.model_validate(json.loads(r.json()["message"]["content"]))
+
+    def score(self, lines: list[str]) -> list[int]:
+        """Importance of every line, 1 to 5. Lines the model skipped count as 3."""
+        scores = self.ask(PROMPT + "\n".join(f"{i}: {line}" for i, line in enumerate(lines)), Scores).scores
+        out = [3] * len(lines)
+        for s in scores:
+            if 0 <= s.sentence < len(lines):
+                out[s.sentence] = min(5, max(1, s.score))
+        return out
+
+    def pick(self, lines: list[str]) -> list[int]:
+        """The most important lines: at most one in four, best first."""
+        scores = self.score(lines)
+        good = [i for i, v in enumerate(scores) if v >= 4]
+        return sorted(good, key=lambda i: (-scores[i], i))[:max(1, len(lines) // 4)]
+
+    def read_request(self, prompt: str) -> Request:
+        rules = rules_request(prompt)
+        if rules.pace and rules.look:
+            return rules
+        try:
+            a = self.ask(READ + prompt.replace("\n", " ")[:600], Reading)
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("Local model could not read the request, using rules only: %s", e)
+            return rules
+        return merge(rules, Request(pace=None if a.pace == "not mentioned" else a.pace,
+                                    look=None if a.look == "not mentioned" else a.look))
 
     def create_edit_plan(self, a: Analysis, o: Options) -> EditPlan:
-        plan = super().create_edit_plan(a, o)
+        plan = super().create_edit_plan(a, o.model_copy(update={"trim_to": None}))
         if not plan.captions:
+            if o.trim_to:
+                shorten(plan, [], o.trim_to, can_judge=False)
             return plan
         said = sentences(plan.captions)
         try:
-            chosen = []
+            scores = []
             for at in range(0, len(said), BATCH):
-                part = said[at:at + BATCH]
-                chosen += [part[i] for i in self.pick([say(s) for s in part])]
+                scores += self.score([say(s) for s in said[at:at + BATCH]])
         except (httpx.HTTPError, ValueError, KeyError) as e:
             log.warning("Local model failed, using rules only: %s", e)
+            plan = super().create_edit_plan(a, o)
             plan.notes.append("The local AI model did not answer properly, so this edit uses rules only.")
             return plan
+        good = [i for i, v in enumerate(scores) if v >= 4]
+        chosen = [said[i] for i in sorted(good, key=lambda i: (-scores[i], i))[:max(1, len(said) // 4)]]
+        if o.trim_to:
+            # Greetings and sign-offs go first, below anything the model scored: a small model sometimes
+            # rates a key point as low as small talk.
+            ranked = [0 if importance_by_rules(say(s)) == 1 else v for s, v in zip(said, scores)]
+            shorten(plan, [(s[0].words[0].start, s[-1].words[-1].end, v) for s, v in zip(said, ranked)],
+                    o.trim_to, can_judge=True)
         for sentence in chosen:
             for cap in sentence:
                 cap.highlight = True

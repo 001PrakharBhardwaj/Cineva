@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, type Caption, type Clip, type Plan, type Project, type SavedPlan } from './api'
+import { api, LOOKS, type Caption, type Clip, type Look, type Plan, type Project, type SavedPlan } from './api'
 
 const time = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 const text = (c: Caption) => c.words.map((w) => w.text).join(' ')
@@ -185,6 +185,23 @@ export function Editor({ project, refresh, close }: Props) {
                   <input type="checkbox" checked={plan.show_captions} onChange={(e) => setPlan({ ...plan, show_captions: e.target.checked })} />
                   Show captions
                 </label>
+              )}
+              <label className="inline">Look
+                <select value={plan.look} onChange={(e) => setPlan({ ...plan, look: e.target.value as Look })}>
+                  {LOOKS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+                </select>
+              </label>
+              {!montage && plan.show_captions && (
+                <>
+                  <label className="inline">Captions
+                    <select value={plan.caption_size} onChange={(e) => setPlan({ ...plan, caption_size: e.target.value as Plan['caption_size'] })}>
+                      <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+                    </select>
+                  </label>
+                  <select aria-label="Caption position" value={plan.caption_position} onChange={(e) => setPlan({ ...plan, caption_position: e.target.value as Plan['caption_position'] })}>
+                    <option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option>
+                  </select>
+                </>
               )}
               <span />
               {changed && <button onClick={() => setPlan(saved.plan)}>Discard changes</button>}

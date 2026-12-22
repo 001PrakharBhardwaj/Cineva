@@ -89,6 +89,15 @@ def test_poor_footage_is_left_out_when_there_is_better():
     assert alone.clips  # something is better than nothing
 
 
+def test_plain_photos_are_kept_but_black_ones_are_not():
+    smooth = photo("sky.jpg")
+    smooth.frames[0].sharpness = 0.5  # no fine detail at all
+    black = photo("black.jpg")
+    black.frames[0].brightness = 5
+    plan = plan_montage([video("a.mp4", 20), smooth, black], None, Options(mode="montage", length=12))
+    assert {c.source for c in plan.clips} == {"a.mp4", "sky.jpg"}
+
+
 def test_short_footage_gives_a_shorter_video():
     plan = plan_montage([video("a.mp4", 6)], None, Options(mode="montage", length=60))
     assert sum(c.end - c.start for c in plan.clips) < 7 and any("all the good footage" in n for n in plan.notes)

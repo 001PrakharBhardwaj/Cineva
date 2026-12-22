@@ -6,6 +6,12 @@ const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hind
   ['pt', 'Portuguese'], ['ar', 'Arabic'], ['ja', 'Japanese']]
 const VISUAL = /\.(mp4|mov|mkv|webm|avi|m4v|jpe?g|png|webp|bmp)$/i
 const SOUND = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i
+const EXAMPLES = {
+  talking: ['Under 45 seconds, fast, big captions at the top', 'Keep the ums, warm look, wide for YouTube',
+    'Calm pace, black and white, no zooms'],
+  montage: ['30 seconds, cinematic, start with the best shot', 'Energetic and colourful, 15 seconds, music only',
+    'Slow and warm, like old summer memories'],
+}
 const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
 
 /** A small preview of a chosen file, made in the browser: nothing is sent yet. */
@@ -31,7 +37,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   const [error, setError] = useState('')
   const [o, setO] = useState<Options>({
     mode: 'talking', aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal',
-    language: null, length: 30, keep_sound: true,
+    language: null, length: 30, keep_sound: true, prompt: null,
   })
   const montage = o.mode === 'montage'
 
@@ -135,6 +141,20 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
       )}
       {montage && <p className="hint">Use music you have the right to use. The song is never uploaded anywhere.</p>}
 
+      <label className="ask">
+        <span><strong>Describe what you want</strong> (optional)</span>
+        <textarea
+          rows={2} maxLength={600} value={o.prompt ?? ''}
+          placeholder={montage ? 'For example: 30 seconds, cinematic, start with the best shot' : 'For example: under a minute, fast, big captions'}
+          onChange={(e) => setO({ ...o, prompt: e.target.value || null })}
+        />
+        <span className="examples">
+          {EXAMPLES[o.mode].map((x) => (
+            <button key={x} type="button" onClick={() => setO({ ...o, prompt: x })}>{x}</button>
+          ))}
+        </span>
+        <small>The editor understands length, pace, shape, colour look, captions and zooms. Anything you write here wins over the choices below.</small>
+      </label>
       <div className="fields">
         <label>Shape
           <select value={o.aspect} onChange={(e) => setO({ ...o, aspect: e.target.value as Options['aspect'] })}>

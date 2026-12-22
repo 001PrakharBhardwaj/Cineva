@@ -10,6 +10,17 @@ from .schema import Clip, EditPlan, Media
 AUDIO_RATE = 48000
 FADE = 0.4  # seconds of a fade to or from black
 MUSIC_FADE = 2.0
+LOOKS = {  # colour treatments, applied to the finished picture
+    "none": "",
+    "warm": "colorbalance=rs=0.09:gs=0.02:bs=-0.1:rm=0.07:bm=-0.07:rh=0.04:bh=-0.04,eq=saturation=1.1",
+    "cool": "colorbalance=rs=-0.05:bs=0.07:rm=-0.04:bm=0.05,eq=saturation=0.95",
+    "cinematic": "eq=contrast=1.1:saturation=0.88,colorbalance=rs=-0.05:bs=0.06:rh=0.06:gh=0.02:bh=-0.05,vignette=PI/5",
+    "bright": "eq=brightness=0.05:contrast=1.04:saturation=1.1:gamma=1.08",
+    "moody": "eq=brightness=-0.05:contrast=1.15:saturation=0.75,vignette=PI/4",
+    "black_and_white": "hue=s=0,eq=contrast=1.15",
+    "vivid": "eq=saturation=1.35:contrast=1.06",
+}
+CAPTION_SCALE = {"small": 0.75, "medium": 1.0, "large": 1.3}
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
 
@@ -116,8 +127,10 @@ def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
 
 def write_captions(p: EditPlan, path: Path) -> None:
     short, tall = min(p.width, p.height), p.height > p.width
-    size = round(short * (0.085 if tall else 0.065))
-    margin = round(p.height * (0.24 if tall else 0.07))
+    size = round(short * (0.085 if tall else 0.065) * CAPTION_SCALE[p.caption_size])
+    # ASS alignment: 2 is bottom centre, 5 middle, 8 top. Vertical videos keep clear of the app buttons.
+    align = {"bottom": 2, "middle": 5, "top": 8}[p.caption_position]
+    margin = round(p.height * ((0.24 if tall else 0.07) if align == 2 else (0.14 if tall else 0.07) if align == 8 else 0))
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {p.width}
@@ -126,7 +139,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
-Style: Default,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{size * 0.07:.1f},0,2,{round(p.width * .07)},{round(p.width * .07)},{margin},1
+Style: Default,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{size * 0.07:.1f},0,{align},{round(p.width * .07)},{round(p.width * .07)},{margin},1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
@@ -155,11 +168,11 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         (work / "list.txt").write_text("".join(f"file '{i:05}.mkv'\n" for i in range(len(clips))))
         total = sum(frames_of(c, p.fps) for c in clips) / p.fps
         args, graph = ["-f", "concat", "-i", "list.txt"], []
-        if p.show_captions and p.captions:
+        picture = [LOOKS[p.look]] if LOOKS[p.look] else []
+        if p.show_captions and p.captions:  # captions go on after the look, so they keep their colours
             write_captions(p, work / "captions.ass")
-            graph.append("[0:v]ass=captions.ass[v]")
-        else:
-            graph.append("[0:v]null[v]")
+            picture.append("ass=captions.ass")
+        graph.append("[0:v]" + ",".join([*picture, "format=yuv420p"]) + "[v]")
         sound = "[0:a]"
         if p.music:
             # The song is cut to the video's length and fades out with it; the clips' sound plays under it.

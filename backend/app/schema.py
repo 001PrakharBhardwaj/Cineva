@@ -8,6 +8,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Aspect = Literal["9:16", "16:9", "1:1", "original"]
+Pace = Literal["relaxed", "normal", "fast"]
+# Colour treatments the renderer knows. "none" leaves the picture as it was filmed.
+Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid"]
+CaptionSize = Literal["small", "medium", "large"]
+CaptionPosition = Literal["bottom", "middle", "top"]
 
 
 class Strict(BaseModel):
@@ -21,10 +26,13 @@ class Options(Strict):
     captions: bool = True
     zooms: bool = True
     remove_fillers: bool = True
-    pace: Literal["relaxed", "normal", "fast"] = "normal"
+    pace: Pace = "normal"
     language: str | None = Field(None, pattern=r"^[a-z]{2,3}$")
     length: int = Field(30, ge=5, le=600)  # montage: wanted length in seconds
     keep_sound: bool = True  # montage with music: keep the clips' own sound, quietly, under it
+    prompt: str | None = Field(None, max_length=600)  # what the user asked for, in their own words
+    trim_to: int | None = Field(None, ge=5, le=3600)  # talking: make the video at most this long
+    open_with_best: bool = False  # montage: start with the strongest shot
 
 
 class Media(Strict):
@@ -87,5 +95,8 @@ class EditPlan(Strict):
     clips: list[Clip] = Field(min_length=1, max_length=3000)
     captions: list[Caption] = []
     music: Music | None = None
+    look: Look = "none"
+    caption_size: CaptionSize = "medium"
+    caption_position: CaptionPosition = "bottom"
     planned_by: str = "rules"
     notes: list[str] = []

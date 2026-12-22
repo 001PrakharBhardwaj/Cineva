@@ -8,7 +8,11 @@ export type Options = {
   language: string | null
   length: number
   keep_sound: boolean
+  prompt: string | null
 }
+export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid'
+export const LOOKS: [Look, string][] = [['none', 'As filmed'], ['warm', 'Warm'], ['cool', 'Cool'], ['cinematic', 'Cinematic'],
+  ['bright', 'Bright'], ['moody', 'Dark and moody'], ['black_and_white', 'Black and white'], ['vivid', 'Vivid']]
 export type ProjectFile = { file: string; name: string; kind: 'video' | 'photo' | 'music' }
 export type Project = {
   id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
@@ -25,7 +29,8 @@ export type Word = { text: string; start: number; end: number }
 export type Caption = { id: string; source: string; words: Word[]; highlight: boolean }
 export type Plan = {
   version: 1; width: number; height: number; fps: number; show_captions: boolean
-  clips: Clip[]; captions: Caption[]; music: Music | null; planned_by: string; notes: string[]
+  clips: Clip[]; captions: Caption[]; music: Music | null; look: Look
+  caption_size: 'small' | 'medium' | 'large'; caption_position: 'bottom' | 'middle' | 'top'; planned_by: string; notes: string[]
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string }[] }
 export type System = {

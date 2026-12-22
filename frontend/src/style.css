@@ -103,3 +103,13 @@ em { font-style: normal; padding: 2px 0; }
 .shots .cut .name { text-decoration: line-through; }
 .still { width: 100%; max-height: 66vh; object-fit: contain; background: #000; border-radius: 9px; }
 .which { font-weight: 600; overflow-wrap: anywhere; }
+
+/* Phase 3: requests in plain words */
+.ask { display: grid; gap: 6px; }
+.ask textarea { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; resize: vertical; }
+.ask textarea:focus { border-color: var(--accent); outline: none; }
+.examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.examples button { font-size: 13px; padding: 3px 10px; border-radius: 999px; color: var(--quiet); }
+.ask small { font-size: 13px; }
+.inline { display: flex; gap: 6px; align-items: center; }
+.bar select { padding: 5px 8px; }
