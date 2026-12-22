@@ -16,16 +16,20 @@ class Strict(BaseModel):
 
 
 class Options(Strict):
+    mode: Literal["talking", "montage"] = "talking"
     aspect: Aspect = "9:16"
     captions: bool = True
     zooms: bool = True
     remove_fillers: bool = True
     pace: Literal["relaxed", "normal", "fast"] = "normal"
     language: str | None = Field(None, pattern=r"^[a-z]{2,3}$")
+    length: int = Field(30, ge=5, le=600)  # montage: wanted length in seconds
+    keep_sound: bool = True  # montage with music: keep the clips' own sound, quietly, under it
 
 
 class Media(Strict):
-    """What inspection found in a source file."""
+    """What inspection found in a source file. Photos have no duration; music has no picture."""
+    kind: Literal["video", "photo", "music"] = "video"
     duration: float
     width: int
     height: int
@@ -49,6 +53,9 @@ class Clip(Strict):
     zoom: Zoom = Zoom()
     focus_x: float = Field(0.5, ge=0, le=1)
     focus_y: float = Field(0.5, ge=0, le=1)
+    volume: float = Field(1.0, ge=0, le=2)  # the clip's own sound
+    fade_in: bool = False  # from black
+    fade_out: bool = False  # to black
 
 
 class Word(Strict):
@@ -64,6 +71,13 @@ class Caption(Strict):
     highlight: bool = False
 
 
+class Music(Strict):
+    source: str
+    start: float = Field(0, ge=0)  # where in the song the video begins
+    volume: float = Field(1.0, ge=0, le=2)
+    beats: list[float] = Field([], max_length=20000)  # song times, kept so changes can stay on the beat
+
+
 class EditPlan(Strict):
     version: Literal[1] = 1
     width: int = Field(ge=64, le=3840)
@@ -72,5 +86,6 @@ class EditPlan(Strict):
     show_captions: bool = True
     clips: list[Clip] = Field(min_length=1, max_length=3000)
     captions: list[Caption] = []
+    music: Music | None = None
     planned_by: str = "rules"
     notes: list[str] = []

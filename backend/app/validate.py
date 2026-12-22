@@ -3,6 +3,7 @@ from .schema import EditPlan, Media
 
 MIN_CLIP = 0.08
 TOLERANCE = 0.05
+MAX_PHOTO = 20.0  # seconds one photo may stay on screen
 
 
 class PlanError(ValueError):
@@ -22,7 +23,11 @@ def validate_plan(plan: EditPlan, media: dict[str, Media]) -> None:
         m = media.get(c.source)
         if m is None:
             bad.append(f"Clip {c.id} uses a missing file: {c.source}")
-        elif c.end > m.duration + TOLERANCE:
+        elif m.kind == "music":
+            bad.append(f"Clip {c.id} uses the music file as a picture")
+        elif m.kind == "photo" and (c.start != 0 or c.end > MAX_PHOTO):
+            bad.append(f"Clip {c.id} shows a photo for longer than {MAX_PHOTO:.0f}s")
+        elif m.kind == "video" and c.end > m.duration + TOLERANCE:
             bad.append(f"Clip {c.id} ends at {c.end:.2f}s but the video is {m.duration:.2f}s long")
         if c.end - c.start < MIN_CLIP:
             bad.append(f"Clip {c.id} is too short or ends before it starts")
@@ -33,5 +38,11 @@ def validate_plan(plan: EditPlan, media: dict[str, Media]) -> None:
             bad.append(f"Caption {cap.id} uses a missing file: {cap.source}")
         if any(w.end < w.start for w in cap.words):
             bad.append(f"Caption {cap.id} has a word that ends before it starts")
+    if plan.music:
+        m = media.get(plan.music.source)
+        if m is None or m.kind != "music":
+            bad.append(f"The music file is missing: {plan.music.source}")
+        elif plan.music.start >= m.duration:
+            bad.append("The music starts after the song has ended")
     if bad:
         raise PlanError(bad)

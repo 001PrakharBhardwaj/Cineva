@@ -1,13 +1,18 @@
 # Cineva
 
-**Phase 1 in progress:** Cineva is currently focused on talking-head video editing. Give it a video of someone talking. It cuts the pauses, keeps the speaker in frame, adds zooms and captions, and gives back a finished video.
+Two ways to edit, both automatic:
+
+- **Talking video:** give it a video of someone talking. It cuts the pauses, keeps the speaker in frame, adds zooms and captions.
+- **Montage:** give it videos and photos from a trip or an event, and a song if you like. It picks the best moments, leaves
+  out dark, blurry and shaky footage, and cuts the shots on the beat of the song.
+
 Everything runs on your own computer with free tools. No video is sent anywhere.
 
 ## Start
 
 1. Install Python 3.13 and Node.js 22 if you don't have them.
 2. Double-click `setup.bat` once. It downloads about 1 GB of free tools and models.
-3. Double-click `start.bat`. The editor opens at localhost. Close the black window to stop it.
+3. Double-click `start.bat`. The editor opens at http://127.0.0.1:8000. Close the black window to stop it.
 
 ## Where things are kept
 
@@ -17,7 +22,7 @@ This folder holds only the code. Everything large or private is in `ai-video-edi
 | --- | --- |
 | `projects` | Your uploaded videos and the finished edits |
 | `models` | The speech and face models |
-| `test_media` | Videos for checking quality |
+| `test_media` | Videos for checking quality. `test_media/montage` holds made-up clips, photos and a song for montages |
 | `evaluation` | Results of those checks |
 | `venv`, `frontend`, `cache` | Installed tools. Safe to delete: `setup.bat` makes them again |
 
@@ -37,9 +42,9 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 
 | Step | File |
 | --- | --- |
-| Read the video: size, shots, loudness, faces, quality | `backend/app/media.py` |
+| Read the files: size, shots, loudness, faces, quality, shake, the beat of a song | `backend/app/media.py` |
 | Turn speech into timed words | `backend/app/speech.py` |
-| Decide the edit, with rules or a local model | `backend/app/ai/` |
+| Decide the edit, with rules or a local model. Montages: `ai/montage.py` | `backend/app/ai/` |
 | The edit plan format | `backend/app/schema.py` |
 | Check the plan before using it | `backend/app/validate.py` |
 | Make the video with FFmpeg | `backend/app/render.py` |
@@ -53,7 +58,7 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 
 - [x] Phase 0: setup
 - [x] Phase 1: talking videos (still to do: check it on 10 to 20 real recordings)
-- [ ] Phase 2: several clips and photos, with music
+- [x] Phase 2: several clips and photos, with music (still to do: check it on real trip and event footage)
 - [ ] Phase 3: editing from a written request
 - [ ] Phase 4: copying the style of a reference video
 - [ ] Phase 5: change requests in plain words
@@ -64,15 +69,23 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - The speech model often leaves out "um" and "uh". One it doesn't write down can't be cut automatically.
 - HDR phone videos may look pale. Turn HDR off in the phone's camera settings for now.
 - Captions use Arial. Other scripts rely on the fonts Windows has installed.
+- Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
+  so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
+- Montages have no captions, and speech in the clips is not transcribed.
+- The first montage with music after starting the editor takes about 15 seconds longer while the beat finder warms up.
+- Montages use the order you give the files. Phone files are named by time, so the page sorts them by name to start with.
 
 ## For developers
 
 - Tests: `"%USERPROFILE%\ai-video-editor\venv\Scripts\python" -m pytest backend/tests` in Command Prompt
+- Montage test material: `"%USERPROFILE%\ai-video-editor\venv\Scripts\python" tools\make_montage_samples.py`
 - Quality check: put 10 to 20 varied videos in `test_media`, run `evaluate.bat`, then fill in the 1 to 5 scores in `scores.csv`
 - After changing the web page in `frontend/src`, run `setup.bat` again
 
-## Licences to check before selling it
+## Licence
 
-Faster-Whisper and YuNet (the face model) are MIT. The FFmpeg build used here includes GPL parts, which puts conditions on
+Cineva's own code is under the MIT licence: see `LICENSE`. The tools and models it downloads have their own licences, worth checking before selling it.
+
+Faster-Whisper and YuNet (the face model) are MIT. Librosa (the beat finder) is ISC. The FFmpeg build used here includes GPL parts, which puts conditions on
 giving out copies of the app. The blueprint suggested MediaPipe for faces, but its current version no longer includes a
 face model, so this project uses OpenCV with YuNet.

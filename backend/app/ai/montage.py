@@ -1,0 +1,231 @@
+"""Plans a montage from several videos and photos, cut on the beat of a song when there is one.
+
+Steps: score every sampled frame for picture quality, decide how long each shot lasts (from the
+beat, or from the pace), share the shots out between the files in the order the user gave, then
+pick the best stretch of each video for its shots. The first shot fades in and the last fades out.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..media import FrameInfo
+from ..schema import Clip, EditPlan, Media, Music, Options, Zoom
+from .base import Analysis
+
+SHOT = {"relaxed": 3.2, "normal": 2.2, "fast": 1.3}  # seconds a shot lasts with no music
+EDGE = 0.4  # never use the very start or end of a recording: the camera is still being steadied
+MIN_SHOT = 0.6
+POOR = 0.15  # a file whose better moments score below this is left out when there is other footage
+UNDER_MUSIC = 0.25  # level of the clips' own sound under a song
+PUSH = 1.08  # slow zoom on video shots
+DRIFT = 1.14  # slow zoom on photos
+
+
+@dataclass
+class Song:
+    source: str
+    media: Media
+    beats: list[float]
+
+
+def frame_scores(frames: list[FrameInfo], sharp_range: tuple[float, float]) -> np.ndarray:
+    """0 to 1 for each sampled frame. Sharp, well lit, steady pictures score high; faces help."""
+    if not frames:
+        return np.zeros(0)
+    lo, hi = sharp_range
+    sharp = np.clip((np.log1p([f.sharpness for f in frames]) - lo) / max(hi - lo, 1e-6), 0, 1)
+    b = np.array([f.brightness for f in frames])
+    light = np.clip(1 - np.abs(b - 125) / 110, 0, 1)
+    # A walking camera changes the picture by about 10 to 20 between samples; a shaking one by far more.
+    shake = np.clip((np.array([f.motion for f in frames]) - 15) / 25, 0, 1)
+    dark = np.clip((55 - b) / 30, 0, 1)
+    face = np.array([0.15 if f.face else 0 for f in frames])
+    score = 0.5 * sharp + 0.35 * light + face - 0.8 * shake - 0.5 * dark
+    score[(b < 20) | (b > 240)] -= 1  # too dark or blown out to show
+    return score
+
+
+def sharp_range(items: list[Analysis]) -> tuple[float, float]:
+    values = np.log1p([f.sharpness for a in items for f in a.frames]) if any(a.frames for a in items) else [0, 1]
+    return float(np.percentile(values, 5)), float(np.percentile(values, 95))
+
+
+def output_size(first: Media, aspect: str) -> tuple[int, int]:
+    short = 1080
+    ratio = {"9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1.0, "original": first.width / first.height}[aspect]
+    w, h = (short, short / ratio) if ratio <= 1 else (short * ratio, short)
+    fit = min(1, 3840 / max(w, h))
+    return round(w * fit / 2) * 2, round(h * fit / 2) * 2
+
+
+def usable(a: Analysis) -> float:
+    return max(0.0, a.media.duration - 2 * EDGE) if a.media.kind == "video" else 0.0
+
+
+def shot_lengths(target: float, pace: str, song: Song | None, fps: int) -> tuple[list[int], float]:
+    """Length of every shot in frames, and where in the song the video starts.
+
+    With a song, every cut lands on a beat: shots last a whole number of beats, and the first
+    and last shots last twice as long, to open and close the video calmly.
+    """
+    want = SHOT[pace]
+    if song and len(song.beats) >= 8:
+        start = song.beats[0]
+        grid = [b - start for b in song.beats]
+        target = min(target, song.media.duration - start)
+        period = float(np.median(np.diff(grid)))
+        per = max(1, round(want / period))
+        if per > 2:
+            per = 2 * round(per / 2)
+        cuts, i = [0.0], 0
+        while cuts[-1] < target - 0.01:
+            step = 2 * per if len(cuts) == 1 else per
+            if i + step >= len(grid):
+                break
+            i += step
+            cuts.append(grid[i])
+        if len(cuts) > 3 and target - cuts[-1] < 0.01:  # let the closing shot last longer too
+            cuts.pop(-2)
+        frames = np.round(np.array(cuts) * fps).astype(int)
+        return [int(n) for n in np.diff(frames) if n > 0], start
+    count = max(1, round((target - want) / want))
+    lengths = [want] * count
+    lengths[0] = lengths[-1] = want * 1.5
+    frames = np.round(np.cumsum([0, *lengths]) * fps).astype(int)
+    return [int(n) for n in np.diff(frames)], 0.0
+
+
+def share(items: list[Analysis], slots: int) -> list[int]:
+    """How many shots each file gets: one per photo, the rest by how much usable video each has."""
+    photos = [i for i, a in enumerate(items) if a.media.kind == "photo"]
+    videos = [i for i, a in enumerate(items) if a.media.kind == "video" and usable(a) >= MIN_SHOT]
+    counts = [0] * len(items)
+    if videos and len(photos) >= slots:  # too many photos: leave room for the videos
+        keep = max(0, slots - len(videos))
+        photos = [photos[round(j * len(photos) / keep)] for j in range(keep)] if keep else []
+    elif len(photos) > slots:
+        photos = [photos[round(j * len(photos) / slots)] for j in range(slots)]
+    for i in photos:
+        counts[i] = 1
+    left = slots - len(photos)
+    if videos and left > 0:
+        size = np.array([usable(items[i]) for i in videos])
+        exact = left * size / size.sum()
+        n = np.maximum(1, np.floor(exact)).astype(int) if left >= len(videos) else np.zeros(len(videos), int)
+        while n.sum() > left:
+            n[np.argmax(n)] -= 1
+        for j in np.argsort(-(exact - n)):
+            if n.sum() >= left:
+                break
+            n[j] += 1
+        for i, k in zip(videos, n):
+            counts[i] = int(k)
+    return counts
+
+
+def pick_windows(a: Analysis, lengths: list[float], score_range) -> list[tuple[float, float, float]]:
+    """The best stretch of the video for each shot, in the video's own order, never overlapping."""
+    times = np.array([f.time for f in a.frames])
+    scores = frame_scores(a.frames, score_range)
+    lo, hi = EDGE, a.media.duration - EDGE
+    if hi - lo < MIN_SHOT:
+        lo, hi = 0.0, a.media.duration
+    cuts = np.array(a.scenes)
+    k, out, taken = len(lengths), [], []
+    for j, length in enumerate(lengths):
+        length = min(length, hi - lo)
+        region = (lo + (hi - lo) * j / k, lo + (hi - lo) * (j + 1) / k)
+        best = None
+        for s in np.arange(lo, hi - length + 1e-6, 0.2):
+            e = s + length
+            if any(s < te + 0.15 and ts - 0.15 < e for ts, te in taken):
+                continue
+            inside = scores[(times >= s) & (times <= e)] if len(times) else np.zeros(0)
+            if not len(inside) and len(times):
+                inside = scores[[np.argmin(np.abs(times - (s + e) / 2))]]
+            quality = float(inside.mean() if len(inside) else 0) + 0.3 * float(inside.min() if len(inside) else 0)
+            crosses = bool(len(cuts) and ((cuts > s + 0.1) & (cuts < e - 0.1)).any())
+            centre = (s + e) / 2
+            near = 0.25 if region[0] <= centre <= region[1] else -0.1 * abs(centre - sum(region) / 2) / (hi - lo)
+            value = quality + near - 0.35 * crosses
+            if best is None or value > best[2]:
+                best = (float(s), float(e), value)
+        if best is None:
+            break
+        taken.append(best[:2])
+        out.append(best)
+    return sorted(out)
+
+
+def focus_in(frames: list[FrameInfo], s: float, e: float) -> tuple[float, float]:
+    faces = [f.face for f in frames if f.face and s - 0.3 <= f.time <= e + 0.3]
+    if not faces:
+        return 0.5, 0.5
+    x, y = np.median(np.array(faces), axis=0)
+    return round(float(x), 3), round(float(y), 3)
+
+
+def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPlan:
+    if not items:
+        raise ValueError("Add at least one video or photo")
+    score_range = sharp_range(items)
+    quality = {a.source: float(np.percentile(frame_scores(a.frames, score_range), 75)) if a.frames else 0.0
+               for a in items}
+    poor = [a for a in items if quality[a.source] < POOR]
+    if len(poor) < len(items):
+        items = [a for a in items if a not in poor]
+    else:
+        poor = []
+    fps = 30
+    w, h = output_size(items[0].media, o.aspect)
+    footage = sum(usable(a) for a in items) + SHOT[o.pace] * 1.2 * sum(a.media.kind == "photo" for a in items)
+    target = max(3.0, min(float(o.length), footage))
+    frames, song_start = shot_lengths(target, o.pace, song, fps)
+    counts = share(items, len(frames))
+
+    clips, at, notes = [], 0, []
+    for a, n in zip(items, counts):
+        if n == 0:
+            continue
+        mine = frames[at:at + n]
+        at += n
+        if a.media.kind == "photo":
+            s, e = 0.0, mine[0] / fps
+            x, y = focus_in(a.frames, -1, 1)
+            zoom = (Zoom(start=1.0, end=DRIFT) if len(clips) % 2 == 0 else Zoom(start=DRIFT, end=1.0)) if o.zooms else Zoom()
+            clips.append(Clip(id=f"c{len(clips) + 1}", source=a.source, start=0, end=round(e, 4), zoom=zoom,
+                              focus_x=x, focus_y=y, volume=0))
+            continue
+        for s, e, _ in pick_windows(a, [m / fps for m in mine], score_range):
+            x, y = focus_in(a.frames, s, e)
+            zoom = Zoom(start=1.0, end=PUSH) if o.zooms and len(clips) % 2 == 0 else Zoom()
+            clips.append(Clip(id=f"c{len(clips) + 1}", source=a.source, start=round(s, 4), end=round(e, 4),
+                              zoom=zoom, focus_x=x, focus_y=y, volume=1.0))
+    if not clips:
+        raise ValueError("None of these files had anything usable in them")
+    clips[0].fade_in = clips[-1].fade_out = True
+
+    music = None
+    if song:
+        music = Music(source=song.source, start=round(song_start, 3), beats=song.beats[:20000])
+        for c in clips:
+            c.volume = UNDER_MUSIC if o.keep_sound else 0.0
+        if len(song.beats) < 8:
+            notes.append("No clear beat was found in the song, so the cuts follow the pace you chose instead.")
+    else:
+        notes.append("No music was added. Add a song to have the cuts land on its beat.")
+    if poor:
+        notes.append(f"{len(poor)} file(s) were left out because they are too dark, blurry or shaky.")
+    used = {c.source for c in clips}
+    skipped = [a.source for a in items if a.source not in used]
+    if skipped:
+        notes.append(f"{len(skipped)} of your files did not fit in a {o.length}-second video and were left out.")
+    total = sum(c.end - c.start for c in clips)
+    if total < o.length - 1:
+        notes.append(f"The video is {total:.0f} seconds long: that is all the good footage there was"
+                     + (" or all of the song." if song else "."))
+    dark = [a for a in items if a.frames and np.median([f.brightness for f in a.frames]) < 45]
+    if dark:
+        notes.append(f"{len(dark)} file(s) are dark. The brightest parts of them were used.")
+    return EditPlan(width=w, height=h, fps=fps, show_captions=False, clips=clips, music=music,
+                    planned_by="rules", notes=notes)

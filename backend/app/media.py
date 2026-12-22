@@ -45,6 +45,54 @@ def probe(path: Path) -> Media:
     return Media(duration=round(duration, 3), width=w, height=h, fps=fps, has_audio=has_audio)
 
 
+def save_photo(src: Path, out: Path) -> Media:
+    """Copy a photo upright (phones store the turn separately), at most 4K, as a JPEG."""
+    try:
+        img = read_image(src)  # applies the phone's rotation
+    except OSError as e:
+        raise MediaError("This file could not be opened as a photo") from e
+    h, w = img.shape[:2]
+    scale = min(1, 3840 / max(w, h))
+    if scale < 1:
+        img = cv2.resize(img, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+    h, w = img.shape[:2]
+    if w < 64 or h < 64:
+        raise MediaError("This photo is too small")
+    ok, data = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 94])
+    if not ok:
+        raise MediaError("This photo could not be saved")
+    data.tofile(out)
+    return Media(kind="photo", duration=0, width=w, height=h, fps=0, has_audio=False)
+
+
+def probe_music(path: Path) -> Media:
+    try:
+        with av.open(str(path)) as f:
+            if not f.streams.audio:
+                raise MediaError("This music file has no sound in it")
+            a = f.streams.audio[0]
+            duration = float(a.duration * a.time_base) if a.duration and a.time_base else (f.duration or 0) / av.time_base
+    except av.FFmpegError as e:
+        raise MediaError("This music file could not be opened") from e
+    if duration < 3:
+        raise MediaError("This music is too short to use")
+    return Media(kind="music", duration=round(duration, 3), width=0, height=0, fps=0, has_audio=True)
+
+
+def beats(path: Path, work: Path) -> list[float]:
+    """Times of the beats in a song, in seconds."""
+    import librosa
+    rate = 22050
+    raw = work / "music.pcm"
+    ffmpeg.run(["-i", path, "-vn", "-ac", 1, "-ar", rate, "-t", 900, "-f", "s16le", raw])
+    y = np.fromfile(raw, np.int16).astype(np.float32) / 32768
+    raw.unlink()
+    if len(y) < rate or np.abs(y).max() < 1e-3:
+        return []
+    _, found = librosa.beat.beat_track(y=y, sr=rate, units="time", trim=False)
+    return [round(float(t), 3) for t in found]
+
+
 def read_image(path: Path) -> np.ndarray:
     # cv2.imread cannot open Windows paths with non-English letters.
     img = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
@@ -101,13 +149,14 @@ class FrameInfo:
     face: tuple[float, float] | None  # centre, as fractions of width and height
     brightness: float
     sharpness: float
+    motion: float = 0.0  # how much the picture changed since the last sample, 0 to 255
 
 
 def look_at_frames(frames: list[tuple[float, Path]]) -> list[FrameInfo]:
     det = None
     if config.FACE_MODEL.exists():
         det = cv2.FaceDetectorYN.create(str(config.FACE_MODEL), "", (320, 320), 0.7)
-    out = []
+    out, before = [], None
     for t, p in frames:
         img = read_image(p)
         h, w = img.shape[:2]
@@ -119,5 +168,8 @@ def look_at_frames(frames: list[tuple[float, Path]]) -> list[FrameInfo]:
                 x, y, fw, fh = max(found, key=lambda f: f[2] * f[3])[:4]
                 face = (float(np.clip((x + fw / 2) / w, 0, 1)), float(np.clip((y + fh / 2) / h, 0, 1)))
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        out.append(FrameInfo(t, face, float(gray.mean()), float(cv2.Laplacian(gray, cv2.CV_64F).var())))
+        small = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
+        motion = float(np.abs(small - before).mean()) if before is not None else 0.0
+        before = small
+        out.append(FrameInfo(t, face, float(gray.mean()), float(cv2.Laplacian(gray, cv2.CV_64F).var()), motion))
     return out

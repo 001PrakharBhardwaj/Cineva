@@ -2,45 +2,33 @@
 .venv/
 venv/
 __pycache__/
-*.py[cod]
+*.pyc
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
 
-# Node / frontend build
+# Web page build
 node_modules/
 dist/
 
-# Local application data and user media
+# Videos, models and the database live outside this folder (see README), but never commit them by accident
 data/
-projects/
-test_media/
-evaluation/
-models/
 *.db
-*.sqlite
-*.sqlite3
 *.mp4
 *.mov
 *.mkv
-*.wav
 *.mp3
+*.wav
 *.onnx
-*.bin
-*.pt
-*.pth
-*.safetensors
 
-# Secrets and local configuration
+# Secrets and per-computer settings
 .env
 .env.*
-!.env.example
-*.pem
-*.key
-
-# Logs and OS/editor files
-*.log
-.DS_Store
-Thumbs.db
+.claude/settings.local.json
 .vscode/
 .idea/
+
+# Added by a VS Code extension, not part of this project
+.github/modernize/
+
+# Windows
+Thumbs.db
+desktop.ini

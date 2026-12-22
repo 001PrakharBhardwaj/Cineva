@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import config, db, media, speech
 from .ai import Analysis, choose_provider
+from .ai.montage import Song
 from .ffmpeg import FFmpegError
 from .render import render
 from .schema import EditPlan, Media, Options
@@ -44,6 +45,48 @@ def analyse(src: Path, o: Options, stage=lambda name, f: None) -> Analysis:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def media_of(p: dict) -> dict[str, Media]:
+    """Every file of a project and what inspection found in it."""
+    if not p["media"]:
+        return {}
+    if p["files"]:
+        return {k: Media.model_validate(v) for k, v in p["media"].items()}
+    return {p["source"]: Media.model_validate(p["media"])}
+
+
+def analyse_montage(folder: Path, files: list[dict], stage=lambda name, f: None):
+    """Look at every video and photo, and find the beat of the song."""
+    items, song = [], None
+    work = folder / "analysis"
+    work.mkdir(exist_ok=True)
+    try:
+        for n, f in enumerate(files):
+            path, share = folder / f["file"], (0.05 + 0.45 * n / len(files), 0.45 / len(files))
+            if f["kind"] == "music":
+                stage("Finding the beat of the song", share[0])
+                song = Song(f["file"], media.probe_music(path), media.beats(path, work))
+                continue
+            stage(f"Looking at file {n + 1} of {len(files)}", share[0])
+            if f["kind"] == "photo":
+                h, w = media.read_image(path).shape[:2]
+                info = Media(kind="photo", duration=0, width=w, height=h, fps=0, has_audio=False)
+                items.append(Analysis(source=f["file"], media=info, frames=media.look_at_frames([(0.0, path)])))
+                continue
+            try:
+                info = media.probe(path)
+            except media.MediaError as e:
+                raise media.MediaError(f"{f['name']}: {e}") from e
+            frames_dir = work / f"frames{n}"
+            with ThreadPoolExecutor(2) as pool:
+                scenes = pool.submit(media.detect_scenes, path)
+                frames = media.look_at_frames(media.extract_frames(path, frames_dir, info.duration))
+                items.append(Analysis(source=f["file"], media=info, scenes=scenes.result(), frames=frames))
+            shutil.rmtree(frames_dir, ignore_errors=True)
+        return items, song
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _run(id: str, plan_first: bool) -> None:
     def stage(name: str, f: float):
         db.update(id, stage=name, progress=round(f, 3))
@@ -53,7 +96,20 @@ def _run(id: str, plan_first: bool) -> None:
         return
     folder, t, timings = config.PROJECTS / id, time.perf_counter(), p["timings"] or {}
     try:
-        if plan_first:
+        if plan_first and p["files"]:
+            o = Options.model_validate(p["options"])
+            items, song = analyse_montage(folder, p["files"], stage)
+            found = {a.source: a.media for a in items} | ({song.source: song.media} if song else {})
+            db.update(id, media=json.dumps({k: v.model_dump() for k, v in found.items()}))
+            timings["analyse"] = round(time.perf_counter() - t, 1)
+            t = time.perf_counter()
+            stage("Planning the edit", 0.52)
+            plan = choose_provider().create_montage_plan(items, song, o)
+            validate_plan(plan, found)
+            number, all_media = db.save_plan(id, plan.model_dump_json()), found
+            timings["plan"] = round(time.perf_counter() - t, 1)
+            t = time.perf_counter()
+        elif plan_first:
             o = Options.model_validate(p["options"])
             a = analyse(folder / p["source"], o, stage)
             db.update(id, media=a.media.model_dump_json())
@@ -62,15 +118,15 @@ def _run(id: str, plan_first: bool) -> None:
             stage("Planning the edit", 0.52)
             plan = choose_provider().create_edit_plan(a, o)
             validate_plan(plan, {p["source"]: a.media})
-            number, info = db.save_plan(id, plan.model_dump_json()), a.media
+            number, all_media = db.save_plan(id, plan.model_dump_json()), {p["source"]: a.media}
             timings["plan"] = round(time.perf_counter() - t, 1)
             t = time.perf_counter()
         else:
             saved = db.plan(id)
             plan, number = EditPlan.model_validate(saved["plan"]), saved["number"]
-            info = Media.model_validate(p["media"])
+            all_media = media_of(p)
         stage("Making the video", 0.55)
-        render(plan, folder, {p["source"]: info}, folder / "result.mp4",
+        render(plan, folder, all_media, folder / "result.mp4",
                lambda f: stage("Making the video", 0.55 + 0.45 * f))
         timings["render"] = round(time.perf_counter() - t, 1)
         db.update(id, status="ready", stage="Ready", progress=1, rendered=number, timings=json.dumps(timings))

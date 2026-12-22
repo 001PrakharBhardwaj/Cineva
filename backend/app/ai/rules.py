@@ -183,8 +183,12 @@ class RulesProvider:
                         clips=clips, captions=group_captions(snap_words(a.words, parts, o.remove_fillers),
                                                              a.source, w > h), notes=notes(a))
 
+    def create_montage_plan(self, items: list[Analysis], song, o: Options) -> EditPlan:
+        from .montage import plan_montage
+        return plan_montage(items, song, o)
+
     def analyse_frames(self, frames):
-        raise NotImplementedError("Describing frames arrives in phase 2 and needs a local vision model")
+        raise NotImplementedError("Describing frames needs a local vision model, which is not installed")
 
     def revise_edit_plan(self, plan, request):
         raise NotImplementedError("Change requests in plain words arrive in phase 5")

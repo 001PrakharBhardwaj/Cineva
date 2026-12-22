@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS plans(
   created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
   PRIMARY KEY(project, number));
 """
-JSON_FIELDS = ("options", "media", "timings")
+JSON_FIELDS = ("options", "media", "timings", "files")
 
 
 @contextmanager
@@ -36,6 +36,9 @@ def init() -> None:
     config.PROJECTS.mkdir(parents=True, exist_ok=True)
     with connect() as c:
         c.executescript(SCHEMA)
+        if "files" not in [r[1] for r in c.execute("PRAGMA table_info(projects)")]:
+            # Phase 2: a project can hold several files. Older projects have one, in "source".
+            c.execute("ALTER TABLE projects ADD COLUMN files TEXT")
         c.execute("UPDATE projects SET status='failed', error='The app was closed before this finished.' "
                   "WHERE status='working'")
 
@@ -44,12 +47,17 @@ def _row(r):
     d = dict(r)
     for k in JSON_FIELDS:
         d[k] = json.loads(d[k]) if d[k] else None
+    m = d["media"] or {}
+    # Seconds of footage, for the page: one video, or every video in a montage.
+    d["footage"] = m.get("duration") if "duration" in m else sum(
+        x["duration"] for x in m.values() if x.get("kind", "video") == "video") if m else None
     return d
 
 
-def add_project(id: str, name: str, source: str, options: str) -> None:
+def add_project(id: str, name: str, source: str, options: str, files: str | None = None) -> None:
     with connect() as c:
-        c.execute("INSERT INTO projects(id,name,source,options) VALUES(?,?,?,?)", (id, name, source, options))
+        c.execute("INSERT INTO projects(id,name,source,options,files) VALUES(?,?,?,?,?)",
+                  (id, name, source, options, files))
 
 
 def update(id: str, **fields) -> None:

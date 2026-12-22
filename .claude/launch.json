@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "editor", "runtimeExecutable": "cmd", "runtimeArgs": ["/c", ".\\start.bat", "--no-browser"], "port": 8000 }
+  ]
+}

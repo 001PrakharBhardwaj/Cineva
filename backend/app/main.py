@@ -1,4 +1,5 @@
 """The local web server. It only answers requests from this computer."""
+import json
 import shutil
 import uuid
 from contextlib import asynccontextmanager
@@ -11,12 +12,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, db, pipeline
+from . import config, db, ffmpeg, media, pipeline
 from .ai.ollama import OllamaProvider
-from .schema import EditPlan, Media, Options
+from .schema import EditPlan, Options
 from .validate import PlanError, validate_plan
 
 VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+PHOTO_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+MUSIC_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
+MAX_FILES = 60
 
 
 @asynccontextmanager
@@ -50,29 +54,77 @@ def list_projects():
     return db.projects()
 
 
+def save(upload: UploadFile, path: Path) -> None:
+    with open(path, "wb") as out:
+        shutil.copyfileobj(upload.file, out, 1 << 20)
+
+
+def ext_of(upload: UploadFile) -> str:
+    return Path(upload.filename or "").suffix.lower()
+
+
 @app.post("/api/projects", status_code=201)
-def create_project(file: UploadFile = File(), options: str = Form("{}")):
-    name = Path(file.filename or "video").name
-    ext = Path(name).suffix.lower()
-    if ext not in VIDEO_TYPES:
-        raise HTTPException(415, f"Please choose a video file ({', '.join(sorted(VIDEO_TYPES))})")
+def create_project(file: UploadFile | None = File(None), files: list[UploadFile] | None = File(None),
+                   music: UploadFile | None = File(None), options: str = Form("{}")):
+    """A talking video sends one file. A montage sends several videos and photos, and maybe a song."""
     try:
         opts = Options.model_validate_json(options)
     except ValidationError as e:
         raise HTTPException(422, "These options are not valid") from e
-    if file.size and shutil.disk_usage(config.DATA).free < file.size * 4 + 1_000_000_000:
-        raise HTTPException(507, "There is not enough free disk space for this video")
+    if opts.mode == "talking":
+        if file is None:
+            raise HTTPException(422, "Choose a video")
+        if ext_of(file) not in VIDEO_TYPES:
+            raise HTTPException(415, f"Please choose a video file ({', '.join(sorted(VIDEO_TYPES))})")
+        uploads = [file]
+    else:
+        uploads = [f for f in (files or []) + ([file] if file else []) if f.filename]
+        if not uploads:
+            raise HTTPException(422, "Choose some videos or photos")
+        if len(uploads) > MAX_FILES:
+            raise HTTPException(422, f"Choose at most {MAX_FILES} files")
+        wrong = [f.filename for f in uploads if ext_of(f) not in VIDEO_TYPES | PHOTO_TYPES]
+        if wrong:
+            raise HTTPException(415, f"{Path(wrong[0]).name} is not a video or photo this editor can use")
+        if music is not None and ext_of(music) not in MUSIC_TYPES:
+            raise HTTPException(415, f"Please choose a music file ({', '.join(sorted(MUSIC_TYPES))})")
+    size = sum(f.size or 0 for f in uploads + ([music] if music else []))
+    if shutil.disk_usage(config.DATA).free < size * 4 + 1_000_000_000:
+        raise HTTPException(507, "There is not enough free disk space for these files")
     id = uuid.uuid4().hex[:12]
     folder = config.PROJECTS / id
     folder.mkdir()
-    source = "source" + ext
     try:
-        with open(folder / source, "wb") as out:
-            shutil.copyfileobj(file.file, out, 1 << 20)
-    except OSError:
+        if opts.mode == "talking":
+            name, source, listed = Path(file.filename or "video").name, "source" + ext_of(file), None
+            save(file, folder / source)
+        else:
+            listed = []
+            for i, f in enumerate(uploads, 1):
+                ext, original = ext_of(f), Path(f.filename).name
+                if ext in PHOTO_TYPES:
+                    raw = folder / f"upload{ext}"
+                    save(f, raw)
+                    try:
+                        media.save_photo(raw, folder / f"{i:02}.jpg")
+                    except media.MediaError as e:
+                        raise HTTPException(415, f"{original}: {e}") from e
+                    finally:
+                        raw.unlink(missing_ok=True)
+                    listed.append({"file": f"{i:02}.jpg", "name": original, "kind": "photo"})
+                else:
+                    save(f, folder / f"{i:02}{ext}")
+                    listed.append({"file": f"{i:02}{ext}", "name": original, "kind": "video"})
+            if music is not None:
+                save(music, folder / ("music" + ext_of(music)))
+                listed.append({"file": "music" + ext_of(music), "name": Path(music.filename).name, "kind": "music"})
+            first = Path(listed[0]["name"]).stem
+            name = first if len(uploads) == 1 else f"{first} + {len(uploads) - 1} more"
+            source = listed[0]["file"]
+    except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    db.add_project(id, name, source, opts.model_dump_json())
+    db.add_project(id, name, source, opts.model_dump_json(), json.dumps(listed) if listed is not None else None)
     pipeline.submit(id, plan_first=True)
     return db.project(id)
 
@@ -112,7 +164,7 @@ def change_plan(id: str, plan: EditPlan):
     if not p["media"]:
         raise HTTPException(409, "This project has no plan to change yet")
     try:
-        validate_plan(plan, {p["source"]: Media.model_validate(p["media"])})
+        validate_plan(plan, pipeline.media_of(p))
     except PlanError as e:
         raise HTTPException(422, str(e)) from e
     if not db.claim(id):
@@ -141,6 +193,39 @@ def video(id: str, which: str, download: bool = False):
         raise HTTPException(404, "This video is not ready yet")
     name = Path(p["name"]).stem + "-edited.mp4"
     return FileResponse(path, filename=name if download else None, headers={"Cache-Control": "no-store"})
+
+
+def project_file(p: dict, file: str) -> Path:
+    """Only files the project lists can be asked for, so a request cannot reach anything else."""
+    names = [f["file"] for f in p["files"]] if p["files"] else [p["source"]]
+    if file not in names:
+        raise HTTPException(404, "This project has no such file")
+    return config.PROJECTS / p["id"] / file
+
+
+@app.get("/api/projects/{id}/files/{file}")
+def original_file(id: str, file: str):
+    return FileResponse(project_file(find(id), file), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/projects/{id}/thumb/{file}")
+def thumbnail(id: str, file: str, t: float = 0):
+    """A small picture of one moment of a file, made once and kept."""
+    path = project_file(find(id), file)
+    photo = path.suffix == ".jpg"
+    t = 0.0 if photo else max(0.0, round(t, 1))
+    out = path.parent / "thumbs" / f"{path.stem}-{t:.1f}.jpg"
+    if not out.exists():
+        out.parent.mkdir(exist_ok=True)
+        seek = [] if photo else ["-ss", f"{t:.1f}"]  # seeking in a photo gives no picture at all
+        try:
+            ffmpeg.run([*seek, "-i", path, "-frames:v", 1, "-update", 1,
+                        "-vf", "scale=240:240:force_original_aspect_ratio=decrease", "-q:v", 5, out])
+        except ffmpeg.FFmpegError as e:
+            raise HTTPException(404, "No picture there") from e
+        if not out.exists():
+            raise HTTPException(404, "No picture there")
+    return FileResponse(out)
 
 
 if config.FRONTEND_DIST.exists():

@@ -8,6 +8,8 @@ from . import ffmpeg
 from .schema import Clip, EditPlan, Media
 
 AUDIO_RATE = 48000
+FADE = 0.4  # seconds of a fade to or from black
+MUSIC_FADE = 2.0
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
 
@@ -38,18 +40,30 @@ def video_filter(c: Clip, m: Media, p: EditPlan) -> str:
         f += [f"scale={W * 2}:{H * 2}:flags=bicubic:out_range=tv",
               f"zoompan=z='{a}+({b - a:.4f})*on/{n}':x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}'"
               f":d=1:s={W}x{H}:fps={p.fps}"]
-    return ",".join([*f, "setsar=1", "format=yuv420p", "tpad=stop_mode=clone:stop_duration=1"])
+    f += ["setsar=1", "format=yuv420p", "tpad=stop_mode=clone:stop_duration=1"]
+    fade, length = min(FADE, n / p.fps / 3), n / p.fps
+    if c.fade_in:
+        f.append(f"fade=t=in:d={fade:.3f}")
+    if c.fade_out:
+        f.append(f"fade=t=out:st={length - fade:.3f}:d={fade:.3f}")
+    return ",".join(f)
 
 
 def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path) -> None:
     n = frames_of(c, p.fps)
     length = n / p.fps
-    args = ["-ss", f"{c.start:.3f}", "-t", f"{c.end - c.start + 0.5:.3f}", "-i", src]
+    if m.kind == "photo":  # a still picture, shown for as long as the clip lasts
+        args = ["-loop", 1, "-framerate", p.fps, "-t", f"{length + 0.5:.3f}", "-i", src]
+    else:
+        args = ["-ss", f"{c.start:.3f}", "-t", f"{c.end - c.start + 0.5:.3f}", "-i", src]
     if not m.has_audio:
         args += ["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"]
-    fade = min(0.012, length / 4)  # removes the click a hard audio cut makes
+    # A few milliseconds of fade remove the click a hard audio cut makes; fades to black take longer.
+    fin = min(FADE if c.fade_in else 0.012, length / 4)
+    fout = min(FADE if c.fade_out else 0.012, length / 4)
     audio = (f"aresample={AUDIO_RATE}:async=1:first_pts=0,aformat=channel_layouts=stereo,apad,"
-             f"atrim=0:{length:.6f},afade=t=in:d={fade:.4f},afade=t=out:st={length - fade:.4f}:d={fade:.4f}")
+             f"atrim=0:{length:.6f},volume={c.volume:.3f},"
+             f"afade=t=in:d={fin:.4f},afade=t=out:st={length - fout:.4f}:d={fout:.4f}")
     args += ["-map", "0:v:0", "-map", "0:a:0" if m.has_audio else "1:a:0", "-vf", video_filter(c, m, p),
              "-af", audio, "-frames:v", n, "-threads", 4, "-c:v", "libx264", "-preset", "ultrafast", "-crf", 14,
              "-c:a", "pcm_s16le", out]
@@ -139,12 +153,27 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
                 pool.shutdown(cancel_futures=True)
                 raise
         (work / "list.txt").write_text("".join(f"file '{i:05}.mkv'\n" for i in range(len(clips))))
-        args = ["-f", "concat", "-i", "list.txt"]
+        total = sum(frames_of(c, p.fps) for c in clips) / p.fps
+        args, graph = ["-f", "concat", "-i", "list.txt"], []
         if p.show_captions and p.captions:
             write_captions(p, work / "captions.ass")
-            args += ["-vf", "ass=captions.ass"]
-        if any(media[c.source].has_audio for c in clips):
-            args += ["-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample={AUDIO_RATE}"]
+            graph.append("[0:v]ass=captions.ass[v]")
+        else:
+            graph.append("[0:v]null[v]")
+        sound = "[0:a]"
+        if p.music:
+            # The song is cut to the video's length and fades out with it; the clips' sound plays under it.
+            args += ["-ss", f"{p.music.start:.3f}", "-i", folder / p.music.source]
+            fade = min(MUSIC_FADE, total / 3)
+            graph.append(f"[1:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,apad,atrim=0:{total:.4f},"
+                         f"volume={p.music.volume:.3f},afade=t=out:st={total - fade:.4f}:d={fade:.4f}[m]")
+            graph.append("[0:a][m]amix=inputs=2:duration=first:normalize=0[mix]")
+            sound = "[mix]"
+        if p.music or any(media[c.source].has_audio and c.volume > 0 for c in clips):
+            graph.append(f"{sound}loudnorm=I=-16:TP=-1.5:LRA=11,aresample={AUDIO_RATE}[a]")
+        else:
+            graph.append(f"{sound}anull[a]")
+        args += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]"]
         ffmpeg.run([*args, "-c:v", "libx264", "-preset", "veryfast", "-crf", 20, "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "out.mp4"], cwd=work)
         os.replace(work / "out.mp4", out)
