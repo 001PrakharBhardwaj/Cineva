@@ -23,7 +23,7 @@ def refs(tmp_path_factory):
     d = tmp_path_factory.mktemp("refs")
     ffmpeg.run(["-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25", "-t", 20, "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 d / "a.mp4"])
-    ffmpeg.run(["-f", "lavfi", "-i", "gradients=s=640x360:r=25:d=20:speed=0.03:c0=#2050a0:c1=#e0c080", "-c:v", "libx264",
+    ffmpeg.run(["-f", "lavfi", "-i", "gradients=s=640x360:r=25:d=20:speed=0.03:c0=#2050a0:c1=#e0c080:seed=7", "-c:v", "libx264",
                 "-pix_fmt", "yuv420p", d / "b.mp4"])
     beat = "0.8*sin(2*PI*55*t)*exp(-12*mod(t,0.5))+0.15*sin(2*PI*7000*t)*exp(-60*mod(t+0.25,0.5))"
     ffmpeg.run(["-f", "lavfi", "-i", f"aevalsrc='{beat}':s=44100:d=30", "-c:a", "libmp3lame", d / "song.mp3"])
@@ -58,7 +58,8 @@ def test_fast_warm_reel_is_read(refs, tmp_path):
     assert (s.aspect, round(s.shot_seconds, 1), s.cuts) == ("9:16", 0.5, 23)
     assert (s.captions, s.caption_position, s.caption_size) == (True, "top", "large")
     assert s.on_beat and 110 < s.tempo < 130
-    assert s.colour.warmth > 20 and not s.fade_in
+    sources = [analyse_reference(refs / f, tmp_path / "w").colour.warmth for f in ("a.mp4", "b.mp4")]
+    assert s.colour.warmth > max(sources) + 10 and not s.fade_in  # the reel was warmed
     assert not (tmp_path / "w").exists()
 
 
@@ -104,6 +105,13 @@ def test_style_sets_shape_pace_length_and_captions():
     assert (m.aspect, m.length, m.shot_seconds, m.pace) == ("9:16", 24, 0.9, "fast")
     t = apply(style(captions=False, shot_seconds=5), Options(captions=True))
     assert (t.captions, t.pace, t.length) == (False, "relaxed", 30)
+
+
+def test_long_shots_without_music_fill_the_length():
+    from app.ai.montage import shot_lengths
+    for want in (0.8, 4.0):
+        frames, _ = shot_lengths(12, "normal", None, 30, want)
+        assert abs(sum(frames) / 30 - 12) <= want / 2
 
 
 def test_montage_shots_follow_the_reference_length():
@@ -165,7 +173,7 @@ def test_montage_copies_a_reference_through_the_server(client, refs):
     out = media.probe(config.PROJECTS / p["id"] / "result.mp4")
     assert (out.width, out.height) == (1920, 1080)  # the reference is wide, so the form's vertical gave way
     assert plan["grade"]["saturation"] == 0 and "black and white" in plan["notes"][0]
-    assert 14 < out.duration < 22
+    assert 11 < out.duration < 13.5  # as long as the 12-second reference
     assert client.get(f"/api/projects/{p['id']}/files/reference.mp4").status_code == 200
 
     p = wait(client, send({"prompt": "square, 10 seconds"}).json()["id"])  # a written request beats the reference

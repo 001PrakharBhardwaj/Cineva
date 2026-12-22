@@ -78,20 +78,23 @@ def shot_lengths(target: float, pace: str, song: Song | None, fps: int,
         per = max(1, round(want / period))
         if per > 2:
             per = 2 * round(per / 2)
+        calm = per * period < 2.5  # long shots are calm enough already: no longer opening or ending
         cuts, i = [0.0], 0
         while cuts[-1] < target - 0.01:
-            step = 2 * per if len(cuts) == 1 else per
+            step = 2 * per if len(cuts) == 1 and calm else per
             if i + step >= len(grid):
                 break
             i += step
             cuts.append(grid[i])
-        if len(cuts) > 3 and target - cuts[-1] < 0.01:  # let the closing shot last longer too
+        if calm and len(cuts) > 3 and target - cuts[-1] < 0.01:  # let the closing shot last longer too
             cuts.pop(-2)
         frames = np.round(np.array(cuts) * fps).astype(int)
         return [int(n) for n in np.diff(frames) if n > 0], start
-    count = max(1, round((target - want) / want))
+    calm = want < 2.5  # quick shots get a longer opening and ending, half a shot each
+    count = max(1, round((target - want) / want if calm else target / want))
     lengths = [want] * count
-    lengths[0] = lengths[-1] = want * 1.5
+    if calm:
+        lengths[0] = lengths[-1] = want * 1.5
     frames = np.round(np.cumsum([0, *lengths]) * fps).astype(int)
     return [int(n) for n in np.diff(frames)], 0.0
 

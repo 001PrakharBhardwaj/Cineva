@@ -10,6 +10,10 @@ For either one you can also describe what you want in your own words, such as "3
 best shot" or "under a minute, fast, big captions at the top". The editor understands length, pace, shape, colour
 look, captions and zooms, and tells you plainly about anything it can't do yet.
 
+You can also give it a video whose editing you like. It measures that video's pace, shape, colour, captions, fades and
+whether it cuts on the beat, and edits yours the same way. Only the style is copied: none of the reference's footage
+or music goes into your video. If you also write a request, your words win.
+
 Everything runs on your own computer with free tools. No video is sent anywhere.
 
 ## Start
@@ -46,7 +50,8 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 
 | Step | File |
 | --- | --- |
-| Read the files: size, shots, loudness, faces, quality, shake, the beat of a song | `backend/app/media.py` |
+| Read the files: size, shots, loudness, faces, quality, shake, colour, the beat of a song | `backend/app/media.py` |
+| Learn the style of a reference video | `backend/app/style.py` |
 | Turn speech into timed words | `backend/app/speech.py` |
 | Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py` | `backend/app/ai/` |
 | The edit plan format | `backend/app/schema.py` |
@@ -64,7 +69,7 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - [x] Phase 1: talking videos (still to do: check it on 10 to 20 real recordings)
 - [x] Phase 2: several clips and photos, with music (still to do: check it on real trip and event footage)
 - [x] Phase 3: editing from a written request
-- [ ] Phase 4: copying the style of a reference video
+- [x] Phase 4: copying the style of a reference video (still to do: check it on real reels and films)
 - [ ] Phase 5: change requests in plain words
 - [ ] Phase 6: polish
 
@@ -79,6 +84,10 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - Written requests: fixed rules read clear words (lengths, "warm", "no captions"). The local model only adds a pace and
   a colour look from a mood or occasion ("a gym edit", "like an old movie"). Requests about what is *in* the shots
   ("start with the beach") can't be followed yet.
+- Style copying measures shot length, shape, colour, captions (where and how big), fades and cutting on the beat. It
+  does not copy fonts, transitions, zooms, speed changes or animated text. It was checked on test videos made by the
+  editor itself; real reels with fancy captions may be read less well.
+- A talking video only cuts at pauses, so a fast reference makes it change framing more often rather than cut faster.
 - Shortening a talking video to a length relies on the local model to judge which sentences matter. Without it, only
   greetings and sign-offs are cut. A small model sometimes misjudges, so check what was cut: you can tick it back.
 - The first montage with music after starting the editor takes about 15 seconds longer while the beat finder warms up.
@@ -87,7 +96,8 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 ## For developers
 
 - Tests: `"%USERPROFILE%\ai-video-editor\venv\Scripts\python" -m pytest backend/tests` in Command Prompt
-- Montage test material: `"%USERPROFILE%\ai-video-editor\venv\Scripts\python" tools\make_montage_samples.py`
+- Montage test material: `"%USERPROFILE%\ai-video-editor\venv\Scripts\python" tools\make_montage_samples.py`, then
+  `tools\make_style_references.py` for reference videos with a known style
 - Quality check: put 10 to 20 varied videos in `test_media`, run `evaluate.bat`, then fill in the 1 to 5 scores in `scores.csv`
 - After changing the web page in `frontend/src`, run `setup.bat` again
 

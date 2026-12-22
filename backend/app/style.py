@@ -110,7 +110,10 @@ def analyse_reference(path: Path, work: Path, stage=lambda name, f: None) -> Sty
     work.mkdir(parents=True, exist_ok=True)
     try:
         stage("Studying the reference video", 0.02)
-        scenes = [t for t in media.find_cuts(path) if 0.2 < t < info.duration - 0.2]
+        found = np.array(media.find_cuts(path))
+        # A shaking or flashing picture changes as much as a cut, but many times a second. Real cuts stand alone.
+        alone = [t for t in found if (np.abs(found - t) < 0.25).sum() == 1]
+        scenes = [float(t) for t in alone if 0.2 < t < info.duration - 0.2]
         frames = media.extract_frames(path, work / "frames", info.duration)
         looked = media.look_at_frames(frames)
         lengths = np.diff([0.0, *scenes, info.duration])
@@ -132,10 +135,7 @@ def analyse_reference(path: Path, work: Path, stage=lambda name, f: None) -> Sty
             if len(beats) >= 8:
                 style.tempo = float(60 / np.median(np.diff(beats)))
                 if len(scenes) >= 4:
-                    # Editors cut on beats and on half-beats, and beat finders often lock onto either one.
-                    grid = np.sort(np.r_[beats, (beats[1:] + beats[:-1]) / 2])
-                    near = [np.abs(grid - t).min() <= 0.06 for t in scenes]
-                    style.on_beat = float(np.mean(near)) >= 0.75
+                    style.on_beat = on_beat(np.array(scenes), beats)
 
         bright = float(np.median([f.brightness for f in looked])) if looked else 0.0
         first, last = brightness_at(path, 0.02, work / "a.jpg"), brightness_at(path, info.duration - 0.06, work / "b.jpg")
@@ -144,6 +144,22 @@ def analyse_reference(path: Path, work: Path, stage=lambda name, f: None) -> Sty
         return style
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def on_beat(cuts: np.ndarray, beats: np.ndarray) -> bool:
+    """Whether cuts follow the music's rhythm.
+
+    Each cut's place within its half-beat is worked out from the beats around it. Cuts that follow the
+    rhythm all sit at the same place, even when the beat finder locked onto the off-beat; random cuts
+    are spread evenly. The half-beat is used because editors cut on beats and between them.
+    """
+    inside = cuts[(cuts > beats[0]) & (cuts < beats[-1])]
+    if len(inside) < 4:
+        return False
+    i = np.searchsorted(beats, inside) - 1
+    phase = (inside - beats[i]) / (beats[i + 1] - beats[i]) * 2 % 1  # 0 to 1 within a half-beat
+    together = abs(np.mean(np.exp(2j * np.pi * phase)))  # 1 when every cut is at the same place, near 0 at random
+    return bool(together >= 0.75)
 
 
 def grade(ref: Colour, mine: Colour) -> Grade:
