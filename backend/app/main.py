@@ -65,12 +65,19 @@ def ext_of(upload: UploadFile) -> str:
 
 @app.post("/api/projects", status_code=201)
 def create_project(file: UploadFile | None = File(None), files: list[UploadFile] | None = File(None),
-                   music: UploadFile | None = File(None), options: str = Form("{}")):
-    """A talking video sends one file. A montage sends several videos and photos, and maybe a song."""
+                   music: UploadFile | None = File(None), reference: UploadFile | None = File(None),
+                   options: str = Form("{}")):
+    """A talking video sends one file. A montage sends several videos and photos, and maybe a song.
+    Either can add a reference video whose style is copied."""
     try:
         opts = Options.model_validate_json(options)
     except ValidationError as e:
         raise HTTPException(422, "These options are not valid") from e
+    opts = opts.model_copy(update={"reference": None, "reference_name": None})  # only the server names files
+    if reference is not None and not reference.filename:
+        reference = None
+    if reference is not None and ext_of(reference) not in VIDEO_TYPES:
+        raise HTTPException(415, f"The style reference must be a video ({', '.join(sorted(VIDEO_TYPES))})")
     if opts.mode == "talking":
         if file is None:
             raise HTTPException(422, "Choose a video")
@@ -88,7 +95,7 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
             raise HTTPException(415, f"{Path(wrong[0]).name} is not a video or photo this editor can use")
         if music is not None and ext_of(music) not in MUSIC_TYPES:
             raise HTTPException(415, f"Please choose a music file ({', '.join(sorted(MUSIC_TYPES))})")
-    size = sum(f.size or 0 for f in uploads + ([music] if music else []))
+    size = sum(f.size or 0 for f in uploads + [x for x in (music, reference) if x])
     if shutil.disk_usage(config.DATA).free < size * 4 + 1_000_000_000:
         raise HTTPException(507, "There is not enough free disk space for these files")
     id = uuid.uuid4().hex[:12]
@@ -121,6 +128,10 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
             first = Path(listed[0]["name"]).stem
             name = first if len(uploads) == 1 else f"{first} + {len(uploads) - 1} more"
             source = listed[0]["file"]
+        if reference is not None:
+            kept = "reference" + ext_of(reference)
+            save(reference, folder / kept)
+            opts = opts.model_copy(update={"reference": kept, "reference_name": Path(reference.filename).name[:200]})
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -198,6 +209,8 @@ def video(id: str, which: str, download: bool = False):
 def project_file(p: dict, file: str) -> Path:
     """Only files the project lists can be asked for, so a request cannot reach anything else."""
     names = [f["file"] for f in p["files"]] if p["files"] else [p["source"]]
+    if p["options"].get("reference"):
+        names.append(p["options"]["reference"])
     if file not in names:
         raise HTTPException(404, "This project has no such file")
     return config.PROJECTS / p["id"] / file

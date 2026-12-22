@@ -9,6 +9,7 @@ export type Options = {
   length: number
   keep_sound: boolean
   prompt: string | null
+  reference_name?: string | null
 }
 export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid'
 export const LOOKS: [Look, string][] = [['none', 'As filmed'], ['warm', 'Warm'], ['cool', 'Cool'], ['cinematic', 'Cinematic'],
@@ -54,14 +55,16 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   system: () => call<System>('/system'),
   projects: () => call<Project[]>('/projects'),
-  create(file: File, options: Options) {
+  create(file: File, options: Options, reference?: File) {
     const body = new FormData()
     body.append('file', file)
+    if (reference) body.append('reference', reference)
     body.append('options', JSON.stringify(options))
     return call<Project>('/projects', { method: 'POST', body })
   },
-  createMontage(files: File[], music: File | undefined, options: Options) {
+  createMontage(files: File[], music: File | undefined, options: Options, reference?: File) {
     const body = new FormData()
+    if (reference) body.append('reference', reference)
     for (const f of files) body.append('files', f)
     if (music) body.append('music', music)
     body.append('options', JSON.stringify(options))

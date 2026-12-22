@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import config, db, media, speech
+from . import config, db, media, speech, style
 from .ai import Analysis, choose_provider
 from .ai.montage import Song
 from .ai.request import Request, apply, describe, finish, fit
@@ -97,6 +97,19 @@ def read(o: Options, provider, stage) -> tuple[Options, Request | None]:
     return apply(r, o), r
 
 
+def study(folder: Path, o: Options, stage) -> tuple[Options, "style.Style | None"]:
+    """Learn the style of the reference video, if there is one. The form's choices give way to it."""
+    if not o.reference:
+        return o, None
+    st = style.analyse_reference(folder / o.reference, folder / "reference_work",
+                                 lambda name, f: stage("Studying the reference video", 0.5))
+    return style.apply(st, o), st
+
+
+def styled(plan: EditPlan, st, frames, mode) -> EditPlan:
+    return style.finish(plan, st, frames, mode) if st else plan
+
+
 def finished(plan: EditPlan, r: Request | None, mode) -> EditPlan:
     if r is not None:
         plan = finish(plan, r)
@@ -121,9 +134,11 @@ def _run(id: str, plan_first: bool) -> None:
             timings["analyse"] = round(time.perf_counter() - t, 1)
             t = time.perf_counter()
             provider = choose_provider()
+            o, st = study(folder, o, stage)
             o, request = read(o, provider, stage)
             stage("Planning the edit", 0.52)
-            plan = finished(provider.create_montage_plan(items, song, o), request, o.mode)
+            plan = provider.create_montage_plan(items, song, o)
+            plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o.mode)
             validate_plan(plan, found)
             number, all_media = db.save_plan(id, plan.model_dump_json()), found
             timings["plan"] = round(time.perf_counter() - t, 1)
@@ -135,9 +150,10 @@ def _run(id: str, plan_first: bool) -> None:
             timings["analyse"] = round(time.perf_counter() - t, 1)
             t = time.perf_counter()
             provider = choose_provider()
+            o, st = study(folder, o, stage)
             o, request = read(o, provider, stage)
             stage("Planning the edit", 0.52)
-            plan = finished(provider.create_edit_plan(a, o), request, o.mode)
+            plan = finished(styled(provider.create_edit_plan(a, o), st, a.frames, o.mode), request, o.mode)
             validate_plan(plan, {p["source"]: a.media})
             number, all_media = db.save_plan(id, plan.model_dump_json()), {p["source"]: a.media}
             timings["plan"] = round(time.perf_counter() - t, 1)

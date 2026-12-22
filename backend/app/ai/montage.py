@@ -62,13 +62,14 @@ def usable(a: Analysis) -> float:
     return max(0.0, a.media.duration - 2 * EDGE) if a.media.kind == "video" else 0.0
 
 
-def shot_lengths(target: float, pace: str, song: Song | None, fps: int) -> tuple[list[int], float]:
+def shot_lengths(target: float, pace: str, song: Song | None, fps: int,
+                 want: float | None = None) -> tuple[list[int], float]:
     """Length of every shot in frames, and where in the song the video starts.
 
     With a song, every cut lands on a beat: shots last a whole number of beats, and the first
     and last shots last twice as long, to open and close the video calmly.
     """
-    want = SHOT[pace]
+    want = want or SHOT[pace]
     if song and len(song.beats) >= 8:
         start = song.beats[0]
         grid = [b - start for b in song.beats]
@@ -180,9 +181,10 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
         poor = []
     fps = 30
     w, h = output_size(items[0].media, o.aspect)
-    footage = sum(usable(a) for a in items) + SHOT[o.pace] * 1.2 * sum(a.media.kind == "photo" for a in items)
+    shot = o.shot_seconds or SHOT[o.pace]
+    footage = sum(usable(a) for a in items) + shot * 1.2 * sum(a.media.kind == "photo" for a in items)
     target = max(3.0, min(float(o.length), footage))
-    frames, song_start = shot_lengths(target, o.pace, song, fps)
+    frames, song_start = shot_lengths(target, o.pace, song, fps, o.shot_seconds)
     counts = share(items, len(frames))
 
     clips, at, notes, value = [], 0, [], []

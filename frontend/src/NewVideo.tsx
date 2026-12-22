@@ -32,6 +32,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   const [file, setFile] = useState<File>()
   const [files, setFiles] = useState<File[]>([])
   const [music, setMusic] = useState<File>()
+  const [reference, setReference] = useState<File>()
   const [over, setOver] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -69,7 +70,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
     setSending(true)
     setError('')
     try {
-      created(montage ? await api.createMontage(files, music, o) : await api.create(file!, o))
+      created(montage ? await api.createMontage(files, music, o, reference) : await api.create(file!, o, reference))
     } catch (e) {
       setError((e as Error).message)
       setSending(false)
@@ -83,6 +84,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   )
   const ready = montage ? files.length > 0 : !!file
   const size = (montage ? files : file ? [file] : []).reduce((n, f) => n + f.size, 0) + (montage && music ? music.size : 0)
+    + (reference ? reference.size : 0)
 
   return (
     <form className="new" onSubmit={start}>
@@ -141,6 +143,18 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
       )}
       {montage && <p className="hint">Use music you have the right to use. The song is never uploaded anywhere.</p>}
 
+      <div className="song">
+        <strong>Copy a style</strong>
+        <span className="name">
+          {reference ? reference.name : 'Optional: a video whose editing you like. Its pace, colour, shape and captions are copied.'}
+        </span>
+        <label className="button">
+          {reference ? 'Change' : 'Choose a video'}
+          <input type="file" accept="video/*,.mkv" hidden onChange={(e) => { if (e.target.files?.[0]) setReference(e.target.files[0]); e.target.value = '' }} />
+        </label>
+        {reference && <button type="button" onClick={() => setReference(undefined)}>Remove</button>}
+      </div>
+      {reference && <p className="hint">Only its style is copied. None of its footage or music goes into your video. A written request below still wins.</p>}
       <label className="ask">
         <span><strong>Describe what you want</strong> (optional)</span>
         <textarea

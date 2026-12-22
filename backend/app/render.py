@@ -20,6 +20,15 @@ LOOKS = {  # colour treatments, applied to the finished picture
     "black_and_white": "hue=s=0,eq=contrast=1.15",
     "vivid": "eq=saturation=1.35:contrast=1.06",
 }
+def grade_filter(g) -> str:
+    """FFmpeg filters for a colour grade copied from a reference video."""
+    if g is None:
+        return ""
+    w = g.warmth
+    return (f"eq=brightness={g.brightness:.3f}:contrast={g.contrast:.3f}:saturation={g.saturation:.3f},"
+            f"colorbalance=rs={w * 0.6:.3f}:bs={-w * 0.6:.3f}:rm={w:.3f}:bm={-w:.3f}:rh={w * 0.4:.3f}:bh={-w * 0.4:.3f}")
+
+
 CAPTION_SCALE = {"small": 0.75, "medium": 1.0, "large": 1.3}
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
@@ -168,7 +177,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         (work / "list.txt").write_text("".join(f"file '{i:05}.mkv'\n" for i in range(len(clips))))
         total = sum(frames_of(c, p.fps) for c in clips) / p.fps
         args, graph = ["-f", "concat", "-i", "list.txt"], []
-        picture = [LOOKS[p.look]] if LOOKS[p.look] else []
+        picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
         if p.show_captions and p.captions:  # captions go on after the look, so they keep their colours
             write_captions(p, work / "captions.ass")
             picture.append("ass=captions.ass")

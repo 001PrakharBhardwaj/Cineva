@@ -33,6 +33,9 @@ class Options(Strict):
     prompt: str | None = Field(None, max_length=600)  # what the user asked for, in their own words
     trim_to: int | None = Field(None, ge=5, le=3600)  # talking: make the video at most this long
     open_with_best: bool = False  # montage: start with the strongest shot
+    shot_seconds: float | None = Field(None, ge=0.3, le=15)  # how long a shot lasts, when copied from a reference
+    reference: str | None = Field(None, pattern=r"^reference\.[a-z0-9]{2,5}$")  # set by the server, never the page
+    reference_name: str | None = Field(None, max_length=200)
 
 
 class Media(Strict):
@@ -86,6 +89,14 @@ class Music(Strict):
     beats: list[float] = Field([], max_length=20000)  # song times, kept so changes can stay on the beat
 
 
+class Grade(Strict):
+    """A colour correction, worked out so the user's footage looks like a reference video."""
+    brightness: float = Field(0, ge=-0.3, le=0.3)
+    contrast: float = Field(1, ge=0.5, le=2)
+    saturation: float = Field(1, ge=0, le=2.5)
+    warmth: float = Field(0, ge=-0.4, le=0.4)  # above 0 more orange, below 0 more blue
+
+
 class EditPlan(Strict):
     version: Literal[1] = 1
     width: int = Field(ge=64, le=3840)
@@ -96,6 +107,7 @@ class EditPlan(Strict):
     captions: list[Caption] = []
     music: Music | None = None
     look: Look = "none"
+    grade: Grade | None = None
     caption_size: CaptionSize = "medium"
     caption_position: CaptionPosition = "bottom"
     planned_by: str = "rules"

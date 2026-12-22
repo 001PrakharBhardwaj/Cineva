@@ -94,12 +94,13 @@ def drop_scraps(parts, words: list[Word]):
     return out
 
 
-def split_long(parts, words: list[Word]):
+def split_long(parts, words: list[Word], longest: float = MAX_SHOT):
     """Split long kept parts where a sentence or phrase ends, so the framing can change there."""
     out = []
+    shortest = min(2.0, longest / 2)
     for s, e, k in parts:
-        while k == "keep" and e - s > MAX_SHOT:
-            ends = [w for w in words if s + 2 < w.end < min(s + MAX_SHOT, e - 1.5)]
+        while k == "keep" and e - s > longest:
+            ends = [w for w in words if s + shortest < w.end < min(s + longest, e - shortest * 0.75)]
             stops = [w for w in ends if w.text[-1] in ".?!,;:।"] or ends
             if not stops:
                 break
@@ -215,7 +216,9 @@ class RulesProvider:
 
     def create_edit_plan(self, a: Analysis, o: Options) -> EditPlan:
         w, h = output_size(a, o.aspect)
-        parts = split_long(segments(a, o), a.words)
+        # A reference that cuts often makes the framing change often too.
+        longest = float(np.clip(o.shot_seconds * 1.5, 2.5, MAX_SHOT)) if o.shot_seconds else MAX_SHOT
+        parts = split_long(segments(a, o), a.words, longest)
         clips, close = [], False
         for i, (s, e, k) in enumerate(parts):
             x, y = focus(a, s, e)

@@ -1,4 +1,5 @@
 """Inspection: metadata, sampled frames, scenes, loudness, faces and picture quality."""
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -123,6 +124,14 @@ def detect_scenes(path: Path) -> list[float]:
             for s, _ in detect(str(path), ContentDetector(), show_progress=False)][1:]
 
 
+def find_cuts(path: Path, threshold: float = 0.2) -> list[float]:
+    """Every hard cut, from FFmpeg's picture-change score. It finds cuts between shots of similar colour,
+    which colour-based scene detection misses, so it is used for edited reference videos."""
+    out = ffmpeg.run(["-i", path, "-map", "0:v:0", "-vf", f"select='gt(scene,{threshold})',metadata=print:file=-",
+                      "-f", "null", "-"])
+    return [round(float(t), 3) for t in re.findall(r"pts_time:([\d.]+)", out)]
+
+
 def loudness(audio: np.ndarray) -> np.ndarray:
     n = int(RATE * HOP)
     frames = audio[: len(audio) // n * n].reshape(-1, n)
@@ -150,6 +159,9 @@ class FrameInfo:
     brightness: float
     sharpness: float
     motion: float = 0.0  # how much the picture changed since the last sample, 0 to 255
+    saturation: float = 0.0  # mean colour strength, 0 (grey) to 255
+    warmth: float = 0.0  # mean red minus blue, -255 (blue) to 255 (orange)
+    contrast: float = 0.0  # spread of brightness
 
 
 def look_at_frames(frames: list[tuple[float, Path]]) -> list[FrameInfo]:
@@ -171,5 +183,8 @@ def look_at_frames(frames: list[tuple[float, Path]]) -> list[FrameInfo]:
         small = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
         motion = float(np.abs(small - before).mean()) if before is not None else 0.0
         before = small
-        out.append(FrameInfo(t, face, float(gray.mean()), float(cv2.Laplacian(gray, cv2.CV_64F).var()), motion))
+        b, _, r = cv2.split(img.astype(np.float32))
+        out.append(FrameInfo(t, face, float(gray.mean()), float(cv2.Laplacian(gray, cv2.CV_64F).var()), motion,
+                             float(cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1].mean()), float((r - b).mean()),
+                             float(gray.std())))
     return out
