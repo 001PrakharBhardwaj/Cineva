@@ -41,7 +41,7 @@ def test_stopping_a_change_keeps_the_last_video(client, clip, monkeypatch):
     p = wait(client, id)
     assert p["status"] == "ready" and p["rendered"] == 1 and p["error"] is None
     assert db.plan(id)["number"] == 1  # the stopped version was forgotten
-    assert p["reply"]["not_done"] == ["you stopped it, so nothing was changed"]
+    assert p["reply"]["stopped"] and p["reply"]["done"] == []
 
 
 def test_stopping_a_new_video_can_be_tried_again(client, clip, monkeypatch):

@@ -25,7 +25,7 @@ export type Quality = 'standard' | 'best' | 'small'
 export type ExportFile = { file: string; shape: Shape; quality: Quality; bytes: number }
 export type Settings = { keep_days: number; choices: number[]; projects: Record<string, number>; total: number; folder: string }
 /** The editor's answer to the last change request. version is the plan it made, or null when nothing changed. */
-export type Reply = { request: string; done: string[]; not_done: string[]; version: number | null }
+export type Reply = { request: string; done: string[]; not_done: string[]; version: number | null; stopped?: boolean }
 export type Clip = {
   id: string; source: string; start: number; end: number; enabled: boolean
   kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number

@@ -277,6 +277,7 @@ export function Editor({ project, refresh, close }: Props) {
               {project.reply && (project.reply.version === null || project.reply.version === saved.number) && (
                 <div className="reply" role="status">
                   <p className="asked">“{project.reply.request}”</p>
+                  {project.reply.stopped && <p className="missed">Stopped. Nothing was changed.</p>}
                   {project.reply.done.length > 0 && (
                     <ul>{project.reply.done.map((d) => <li key={d}>✓ {sentence(d)}</li>)}</ul>
                   )}

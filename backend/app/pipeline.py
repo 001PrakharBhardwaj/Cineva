@@ -290,7 +290,7 @@ def _revise(id: str, text: str, before: tuple[str, str | None]) -> None:
             make(id, new, number, config.PROJECTS / id, all_media, p["timings"] or {}, t)
     except Exception as e:
         if isinstance(e, Stopped):
-            reply["not_done"], reply["done"], reply["version"] = ["you stopped it, so nothing was changed"], [], None
+            reply |= {"done": [], "not_done": [], "version": None, "stopped": True}
             db.update(id, reply=json.dumps(reply))
         failed(id, e)
 
