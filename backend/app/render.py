@@ -230,7 +230,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             graph.append(f"{sound}loudnorm=I=-16:TP=-1.5:LRA=11,aresample={AUDIO_RATE}[a]")
         else:
             graph.append(f"{sound}anull[a]")
-        args += ["-filter_complex_threads", os.cpu_count() or 4, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]"]
+        args += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]"]
         ffmpeg.run([*args, "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", audio_rate, "-movflags", "+faststart", "out.mp4"], cwd=work)
         os.replace(work / "out.mp4", out)

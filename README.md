@@ -19,13 +19,19 @@ Once a video is made, ask for changes in plain words under the video: "shorten t
 "make it 20 seconds" or "undo". Only the parts you name change; your own edits stay. The editor lists what it changed
 and what it couldn't do, and every change is a new version you can go back from.
 
-Everything runs on your own computer with free tools. No video is sent anywhere.
+A finished video can also be exported in another shape (vertical, wide, square) or quality (best, or a small 720p file
+for sharing). Anything being made can be stopped, and every version in the history says what it changed.
+
+Everything runs on your own computer with free tools. No video is sent anywhere. Under **Storage and privacy** you can
+have projects deleted automatically after 7, 30 or 90 days, see how much space each one uses, or delete them all. In a
+project, **Delete originals** removes the editor's copies of your files and keeps only the finished video.
 
 ## Start
 
 1. Install Python 3.13 and Node.js 22 if you don't have them.
 2. Double-click `setup.bat` once. It downloads about 1 GB of free tools and models.
-3. Double-click `start.bat`. The editor opens at http://127.0.0.1:8000. Close the black window to stop it.
+3. Double-click `start.bat`. The editor opens at http://127.0.0.1:8000. To stop it, press **Close the editor** at the
+   bottom of the page, or close the black window.
 
 ## Where things are kept
 
@@ -33,7 +39,7 @@ This folder holds only the code. Everything large or private is in `ai-video-edi
 
 | Folder | What is in it |
 | --- | --- |
-| `projects` | Your uploaded videos and the finished edits |
+| `projects` | Your uploaded videos, the finished edits and their exports. Also, per project: what was learnt from the files (`analysis.json`), small pictures (`thumbs`) and rendered pieces (`pieces`, so a change only re-renders the shots it touches) |
 | `models` | The speech and face models |
 | `test_media` | Videos for checking quality. `test_media/montage` holds made-up clips, photos and a song for montages |
 | `evaluation` | Results of those checks |
@@ -60,6 +66,7 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | Turn speech into timed words | `backend/app/speech.py` |
 | Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py`. Change requests: `ai/revise.py` | `backend/app/ai/` |
 | Keep the analysis of a project's files, for later changes | `backend/app/saved.py` |
+| How long projects are kept, deleting originals, space used | `backend/app/privacy.py` |
 | The edit plan format | `backend/app/schema.py` |
 | Check the plan before using it | `backend/app/validate.py` |
 | Make the video with FFmpeg | `backend/app/render.py` |
@@ -77,7 +84,8 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - [x] Phase 3: editing from a written request
 - [x] Phase 4: copying the style of a reference video (still to do: check it on real reels and films)
 - [x] Phase 5: change requests in plain words
-- [ ] Phase 6: polish
+- [x] Phase 6: polish: stopping work, closing from the page, version labels, renaming, exports, privacy controls,
+  faster changes (still to do: give it to a few testers)
 
 ## Known limits
 
@@ -103,6 +111,10 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   each project since phase 5. For older projects, make the video again.
 - Changing the pace, or a montage's length, plans the edit again, so shots chosen by hand are chosen afresh (the colour,
   captions and music settings stay).
+- Rendering uses the processor. The graphics card's encoder was tried on this computer and was no faster, with
+  bigger files. Colour looks add a few seconds to every render.
+- Stopping takes effect between steps of the local AI model, so it can take a few seconds while the model is thinking.
+- Exports are made from the current version and are removed when the video changes, because they would be out of date.
 - The first montage with music after starting the editor takes about 15 seconds longer while the beat finder warms up.
 - Montages use the order you give the files. Phone files are named by time, so the page sorts them by name to start with.
 
