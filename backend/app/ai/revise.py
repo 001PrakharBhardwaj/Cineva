@@ -956,11 +956,7 @@ class Editing:
                 self.open_with_best()
 
     def size(self, aspect) -> tuple[int, int]:
-        first = self.ctx.media[self.p.clips[0].source]
-        if self.montage:
-            return mt.output_size(first, aspect)
-        from .rules import output_size
-        return output_size(Analysis(source=self.p.clips[0].source, media=first), aspect)
+        return size_for(self.p, self.ctx.media, self.ctx.mode, aspect)
 
     def zooms(self, on: bool) -> None:
         self.option_changes["zooms"] = on
@@ -1109,6 +1105,15 @@ class Editing:
         on = self.on()
         if on:
             on[0].fade_in, on[-1].fade_out = fade_in, fade_out
+
+
+def size_for(plan: EditPlan, media: dict[str, Media], mode: str, aspect: str) -> tuple[int, int]:
+    """The output size a plan would have in another shape, worked out as when it was planned."""
+    first = media[plan.clips[0].source]
+    if mode == "montage":
+        return mt.output_size(first, aspect)
+    from .rules import output_size
+    return output_size(Analysis(source=plan.clips[0].source, media=first), aspect)
 
 
 def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:

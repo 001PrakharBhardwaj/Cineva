@@ -4,20 +4,47 @@ import logging
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, db, media, saved, speech, style
+from . import config, db, ffmpeg, media, saved, speech, style
 from .ai import Analysis, choose_provider
 from .ai.montage import Song
 from .ai.request import Request, apply, describe, finish, fit
-from .ai.revise import Context, revise
-from .ffmpeg import FFmpegError
+from .ai.revise import Context, revise, size_for
+from .ffmpeg import FFmpegError, Stopped
 from .render import render
 from .schema import EditPlan, Media, Options
 from .validate import validate_plan
 
 log = logging.getLogger(__name__)
 queue = ThreadPoolExecutor(1)  # video work fills the whole computer, so jobs take turns
+stopping: set[str] = set()  # projects whose job the user asked to stop
+FIRST_LABEL = "First edit"
+
+
+@contextmanager
+def job(id: str):
+    """While a project's job runs, pressing Stop ends its FFmpeg and its next step."""
+    ffmpeg.should_stop = lambda: id in stopping
+    try:
+        if id in stopping:
+            raise Stopped()
+        yield
+    finally:
+        ffmpeg.should_stop = None
+        stopping.discard(id)
+
+
+def step(id: str, name: str, f: float) -> None:
+    """Show progress, and stop here if the user asked."""
+    if id in stopping:
+        raise Stopped()
+    db.update(id, stage=name, progress=round(f, 3))
+
+
+def stop(id: str) -> None:
+    stopping.add(id)
 
 
 def analyse(src: Path, o: Options, stage=lambda name, f: None) -> Analysis:
@@ -120,52 +147,53 @@ def finished(plan: EditPlan, r: Request | None, mode) -> EditPlan:
 
 def _run(id: str, plan_first: bool) -> None:
     def stage(name: str, f: float):
-        db.update(id, stage=name, progress=round(f, 3))
+        step(id, name, f)
 
     p = db.project(id)
     if p is None:
         return
     folder, t, timings = config.PROJECTS / id, time.perf_counter(), p["timings"] or {}
     try:
-        if plan_first and p["files"]:
-            o = Options.model_validate(p["options"])
-            items, song = analyse_montage(folder, p["files"], stage)
-            found = {a.source: a.media for a in items} | ({song.source: song.media} if song else {})
-            db.update(id, media=json.dumps({k: v.model_dump() for k, v in found.items()}))
-            timings["analyse"] = round(time.perf_counter() - t, 1)
-            t = time.perf_counter()
-            provider = choose_provider()
-            o, st = study(folder, o, stage)
-            o, request = read(o, provider, stage)
-            keep(id, folder, o, items, song)
-            stage("Planning the edit", 0.52)
-            plan = provider.create_montage_plan(items, song, o)
-            plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o.mode)
-            validate_plan(plan, found)
-            number, all_media = db.save_plan(id, plan.model_dump_json()), found
-            timings["plan"] = round(time.perf_counter() - t, 1)
-            t = time.perf_counter()
-        elif plan_first:
-            o = Options.model_validate(p["options"])
-            a = analyse(folder / p["source"], o, stage)
-            db.update(id, media=a.media.model_dump_json())
-            timings["analyse"] = round(time.perf_counter() - t, 1)
-            t = time.perf_counter()
-            provider = choose_provider()
-            o, st = study(folder, o, stage)
-            o, request = read(o, provider, stage)
-            keep(id, folder, o, [a], None)
-            stage("Planning the edit", 0.52)
-            plan = finished(styled(provider.create_edit_plan(a, o), st, a.frames, o.mode), request, o.mode)
-            validate_plan(plan, {p["source"]: a.media})
-            number, all_media = db.save_plan(id, plan.model_dump_json()), {p["source"]: a.media}
-            timings["plan"] = round(time.perf_counter() - t, 1)
-            t = time.perf_counter()
-        else:
-            saved = db.plan(id)
-            plan, number = EditPlan.model_validate(saved["plan"]), saved["number"]
-            all_media = media_of(p)
-        make(id, plan, number, folder, all_media, timings, t)
+        with job(id):
+            if plan_first and p["files"]:
+                o = Options.model_validate(p["options"])
+                items, song = analyse_montage(folder, p["files"], stage)
+                found = {a.source: a.media for a in items} | ({song.source: song.media} if song else {})
+                db.update(id, media=json.dumps({k: v.model_dump() for k, v in found.items()}))
+                timings["analyse"] = round(time.perf_counter() - t, 1)
+                t = time.perf_counter()
+                provider = choose_provider()
+                o, st = study(folder, o, stage)
+                o, request = read(o, provider, stage)
+                keep(id, folder, o, items, song)
+                stage("Planning the edit", 0.52)
+                plan = provider.create_montage_plan(items, song, o)
+                plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o.mode)
+                validate_plan(plan, found)
+                number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), found
+                timings["plan"] = round(time.perf_counter() - t, 1)
+                t = time.perf_counter()
+            elif plan_first:
+                o = Options.model_validate(p["options"])
+                a = analyse(folder / p["source"], o, stage)
+                db.update(id, media=a.media.model_dump_json())
+                timings["analyse"] = round(time.perf_counter() - t, 1)
+                t = time.perf_counter()
+                provider = choose_provider()
+                o, st = study(folder, o, stage)
+                o, request = read(o, provider, stage)
+                keep(id, folder, o, [a], None)
+                stage("Planning the edit", 0.52)
+                plan = finished(styled(provider.create_edit_plan(a, o), st, a.frames, o.mode), request, o.mode)
+                validate_plan(plan, {p["source"]: a.media})
+                number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), {p["source"]: a.media}
+                timings["plan"] = round(time.perf_counter() - t, 1)
+                t = time.perf_counter()
+            else:
+                saved = db.plan(id)
+                plan, number = EditPlan.model_validate(saved["plan"]), saved["number"]
+                all_media = media_of(p)
+            make(id, plan, number, folder, all_media, timings, t)
     except Exception as e:
         failed(id, e)
 
@@ -177,14 +205,23 @@ def keep(id: str, folder: Path, o: Options, items: list[Analysis], song: Song | 
 
 
 def make(id: str, plan: EditPlan, number: int, folder: Path, all_media: dict, timings: dict, t: float) -> None:
-    db.update(id, stage="Making the video", progress=0.55)
-    render(plan, folder, all_media, folder / "result.mp4",
-           lambda f: db.update(id, stage="Making the video", progress=round(0.55 + 0.45 * f, 3)))
+    step(id, "Making the video", 0.55)
+    render(plan, folder, all_media, folder / "result.mp4", lambda f: step(id, "Making the video", 0.55 + 0.45 * f))
+    shutil.rmtree(folder / "exports", ignore_errors=True)  # they show an older version
     timings["render"] = round(time.perf_counter() - t, 1)
     db.update(id, status="ready", stage="Ready", progress=1, rendered=number, timings=json.dumps(timings))
 
 
 def failed(id: str, e: Exception) -> None:
+    if isinstance(e, Stopped):
+        p = db.project(id)
+        if p and p["rendered"] and (config.PROJECTS / id / "result.mp4").exists():
+            # The last finished video is still there: go back to it as if nothing had been asked.
+            db.drop_plans_after(id, p["rendered"])
+            db.update(id, status="ready", stage="Ready", progress=1, error=None)
+        else:
+            db.update(id, status="failed", error="Stopped before the video was finished. Press Try again to start over.")
+        return
     log.exception("Project %s failed", id)
     if isinstance(e, FFmpegError):
         message = "The video could not be made. FFmpeg said: " + str(e)[-300:]
@@ -222,41 +259,79 @@ def _revise(id: str, text: str, before: tuple[str, str | None]) -> None:
         return
     reply = {"request": text, "done": [], "not_done": [], "version": None}
     try:
-        db.update(id, stage="Reading your change", progress=0.1)
-        latest = db.plan(id)
-        plan = EditPlan.model_validate(latest["plan"])
-        provider = choose_provider()
-        names = {f["file"]: f["name"] for f in p["files"]} if p["files"] else {p["source"]: p["name"]}
-        rev = provider.read_change(text, names)
-        options = None
-        if rev.undo:
-            if latest["number"] <= 1:
-                new, reply["not_done"] = None, ["there is no earlier version to go back to"]
+        with job(id):
+            step(id, "Reading your change", 0.1)
+            latest = db.plan(id)
+            plan = EditPlan.model_validate(latest["plan"])
+            provider = choose_provider()
+            names = {f["file"]: f["name"] for f in p["files"]} if p["files"] else {p["source"]: p["name"]}
+            rev = provider.read_change(text, names)
+            options = None
+            if rev.undo:
+                if latest["number"] <= 1:
+                    new, reply["not_done"] = None, ["there is no earlier version to go back to"]
+                else:
+                    new = EditPlan.model_validate(db.plan(id, latest["number"] - 1)["plan"])
+                    reply["done"] = [f"went back to version {latest['number'] - 1}"]
+            elif rev.empty():
+                new, reply["not_done"] = None, [f"“{text}” (I could not tell what to change)"]
             else:
-                new = EditPlan.model_validate(db.plan(id, latest["number"] - 1)["plan"])
-                reply["done"] = [f"went back to version {latest['number'] - 1}"]
-        elif rev.empty():
-            new, reply["not_done"] = None, [f"“{text}” (I could not tell what to change)"]
-        else:
-            db.update(id, stage="Changing the edit", progress=0.3)
-            out = revise(plan, rev, context(p, plan, provider))
-            new, options, reply["done"], reply["not_done"] = out.plan, out.options, out.done, out.not_done
-        if new is None:
-            db.update(id, status=before[0], error=before[1], stage="Ready", progress=1, reply=json.dumps(reply))
-            return
-        all_media = media_of(p)
-        validate_plan(new, all_media)
-        number = db.save_plan(id, new.model_dump_json())
-        reply["version"] = number
-        db.update(id, reply=json.dumps(reply), **({"options": options.model_dump_json()} if options else {}))
-        make(id, new, number, config.PROJECTS / id, all_media, p["timings"] or {}, t)
+                step(id, "Changing the edit", 0.3)
+                out = revise(plan, rev, context(p, plan, provider))
+                new, options, reply["done"], reply["not_done"] = out.plan, out.options, out.done, out.not_done
+            if new is None:
+                db.update(id, status=before[0], error=before[1], stage="Ready", progress=1, reply=json.dumps(reply))
+                return
+            all_media = media_of(p)
+            validate_plan(new, all_media)
+            number = db.save_plan(id, new.model_dump_json(), "; ".join(reply["done"]))
+            reply["version"] = number
+            db.update(id, reply=json.dumps(reply), **({"options": options.model_dump_json()} if options else {}))
+            make(id, new, number, config.PROJECTS / id, all_media, p["timings"] or {}, t)
     except Exception as e:
+        if isinstance(e, Stopped):
+            reply["not_done"], reply["done"], reply["version"] = ["you stopped it, so nothing was changed"], [], None
+            db.update(id, reply=json.dumps(reply))
+        failed(id, e)
+
+
+EXPORT_NAMES = {"same": "same shape", "9:16": "vertical", "16:9": "wide", "1:1": "square"}
+
+
+def _export(id: str, shape: str, quality: str) -> None:
+    """Make the finished video again in another shape or quality, beside the main one."""
+    p = db.project(id)
+    if p is None:
+        return
+    try:
+        with job(id):
+            step(id, "Exporting", 0.05)
+            plan = EditPlan.model_validate(db.plan(id, p["rendered"])["plan"])
+            all_media = media_of(p)
+            if shape != "same":
+                plan.width, plan.height = size_for(plan, all_media, p["options"]["mode"], shape)
+            folder = config.PROJECTS / id
+            (folder / "exports").mkdir(exist_ok=True)
+            render(plan, folder, all_media, folder / "exports" / f"{shape.replace(':', 'x')}-{quality}.mp4",
+                   lambda f: step(id, "Exporting", 0.05 + 0.95 * f), quality=quality, prune=False)
+            db.update(id, status="ready", stage="Ready", progress=1)
+    except Exception as e:
+        if isinstance(e, Stopped):
+            db.update(id, status="ready", stage="Ready", progress=1)
+            return
         failed(id, e)
 
 
 def submit(id: str, plan_first: bool):
+    stopping.discard(id)  # a Stop pressed as an earlier job ended must not stop this one
     return queue.submit(_run, id, plan_first)
 
 
+def submit_export(id: str, shape: str, quality: str):
+    stopping.discard(id)  # a Stop pressed as an earlier job ended must not stop this one
+    return queue.submit(_export, id, shape, quality)
+
+
 def submit_change(id: str, text: str, before: tuple[str, str | None]):
+    stopping.discard(id)  # a Stop pressed as an earlier job ended must not stop this one
     return queue.submit(_revise, id, text, before)

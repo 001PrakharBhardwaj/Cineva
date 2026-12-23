@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS plans(
   number INTEGER NOT NULL, plan TEXT NOT NULL,
   created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
   PRIMARY KEY(project, number));
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 JSON_FIELDS = ("options", "media", "timings", "files", "reply")
 
@@ -39,9 +40,16 @@ def init() -> None:
         if "files" not in [r[1] for r in c.execute("PRAGMA table_info(projects)")]:
             # Phase 2: a project can hold several files. Older projects have one, in "source".
             c.execute("ALTER TABLE projects ADD COLUMN files TEXT")
-        if "reply" not in [r[1] for r in c.execute("PRAGMA table_info(projects)")]:
+        columns = [r[1] for r in c.execute("PRAGMA table_info(projects)")]
+        if "reply" not in columns:
             # Phase 5: the editor's answer to the last change request.
             c.execute("ALTER TABLE projects ADD COLUMN reply TEXT")
+        if "originals_deleted" not in columns:
+            # Phase 6: the user deleted the uploaded files and kept only the finished video.
+            c.execute("ALTER TABLE projects ADD COLUMN originals_deleted INTEGER NOT NULL DEFAULT 0")
+        if "label" not in [r[1] for r in c.execute("PRAGMA table_info(plans)")]:
+            # Phase 6: what each version changed, for the history list.
+            c.execute("ALTER TABLE plans ADD COLUMN label TEXT")
         c.execute("UPDATE projects SET status='failed', error='The app was closed before this finished.' "
                   "WHERE status='working'")
 
@@ -92,10 +100,28 @@ def delete(id: str) -> None:
         c.execute("DELETE FROM projects WHERE id=?", (id,))
 
 
-def save_plan(id: str, plan: str) -> int:
+def save_plan(id: str, plan: str, label: str | None = None) -> int:
     with connect() as c:
-        return c.execute("INSERT INTO plans(project,number,plan) SELECT ?,COALESCE(MAX(number),0)+1,? FROM plans "
-                         "WHERE project=? RETURNING number", (id, plan, id)).fetchone()[0]
+        return c.execute("INSERT INTO plans(project,number,plan,label) SELECT ?,COALESCE(MAX(number),0)+1,?,? FROM plans "
+                         "WHERE project=? RETURNING number", (id, plan, (label or "")[:160] or None, id)).fetchone()[0]
+
+
+def drop_plans_after(id: str, number: int | None) -> None:
+    """Forget versions newer than the one last made into a video: their making was stopped."""
+    with connect() as c:
+        c.execute("DELETE FROM plans WHERE project=? AND number>?", (id, number or 0))
+
+
+def setting(key: str, default: str | None = None) -> str | None:
+    with connect() as c:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with connect() as c:
+        c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                  (key, value))
 
 
 def plan(id: str, number: int | None = None):
@@ -107,4 +133,5 @@ def plan(id: str, number: int | None = None):
 
 def plan_history(id: str):
     with connect() as c:
-        return [dict(r) for r in c.execute("SELECT number, created FROM plans WHERE project=? ORDER BY number DESC", (id,))]
+        return [dict(r) for r in c.execute("SELECT number, created, label FROM plans WHERE project=? ORDER BY number DESC",
+                                           (id,))]

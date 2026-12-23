@@ -1,4 +1,6 @@
 """Performs an edit plan with FFmpeg. Makes no editing decisions."""
+import hashlib
+import json
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -30,6 +32,10 @@ def grade_filter(g) -> str:
 
 
 CAPTION_SCALE = {"small": 0.75, "medium": 1.0, "large": 1.3}
+# Final encoding: (largest short side or None, x264 preset, quality CRF, audio bitrate)
+QUALITY = {"standard": (None, "veryfast", 20, "160k"), "best": (None, "medium", 17, "192k"),
+           "small": (720, "veryfast", 26, "128k")}
+CACHE_VERSION = 1  # raise when render_clip changes, so old pieces are not reused
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
 
@@ -157,16 +163,36 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
     path.write_text(head + body, encoding="utf-8")
 
 
-def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progress=lambda f: None) -> None:
-    """Render clip by clip, so long videos never have to fit in memory."""
-    work = folder / "work"
+def piece_name(c: Clip, m: Media, p: EditPlan) -> str:
+    """A name that changes whenever anything that shapes this clip's rendered piece changes."""
+    what = {"v": CACHE_VERSION, "clip": c.model_dump(exclude={"id", "enabled", "kind"}), "media": m.model_dump(),
+            "size": [p.width, p.height, p.fps]}
+    return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + ".mkv"
+
+
+def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progress=lambda f: None,
+           quality: str = "standard", prune: bool = True) -> None:
+    """Render clip by clip, so long videos never have to fit in memory.
+
+    Each clip's piece is kept in "pieces", so after a change only the clips that changed are made again.
+    prune removes pieces this render did not use.
+    """
+    work, pieces = folder / "work", folder / "pieces"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
+    pieces.mkdir(exist_ok=True)
     try:
         clips = [c for c in p.clips if c.enabled]
+        names = [piece_name(c, media[c.source], p) for c in clips]
+        todo = {n: c for n, c in zip(names, clips) if not (pieces / n).exists()}
+
+        def make(c: Clip, name: str):
+            tmp = work / ("new-" + name)
+            render_clip(c, folder / c.source, media[c.source], p, tmp)
+            os.replace(tmp, pieces / name)
+
         with ThreadPoolExecutor(WORKERS) as pool:
-            jobs = [pool.submit(render_clip, c, folder / c.source, media[c.source], p, work / f"{i:05}.mkv")
-                    for i, c in enumerate(clips)]
+            jobs = [pool.submit(make, c, n) for n, c in todo.items()]
             try:
                 for done, j in enumerate(as_completed(jobs), 1):
                     j.result()
@@ -174,13 +200,22 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             except BaseException:
                 pool.shutdown(cancel_futures=True)
                 raise
-        (work / "list.txt").write_text("".join(f"file '{i:05}.mkv'\n" for i in range(len(clips))))
+        progress(0.8)
+        if prune:
+            for old in pieces.glob("*.mkv"):
+                if old.name not in names:
+                    old.unlink(missing_ok=True)
+        (work / "list.txt").write_text("".join(f"file '../pieces/{n}'\n" for n in names))
         total = sum(frames_of(c, p.fps) for c in clips) / p.fps
-        args, graph = ["-f", "concat", "-i", "list.txt"], []
+        args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], []
+        short, preset, crf, audio_rate = QUALITY[quality]
         picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
         if p.show_captions and p.captions:  # captions go on after the look, so they keep their colours
             write_captions(p, work / "captions.ass")
             picture.append("ass=captions.ass")
+        if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions
+            k = short / min(p.width, p.height)
+            picture.append(f"scale={even(p.width * k)}:{even(p.height * k)}:flags=bicubic")
         graph.append("[0:v]" + ",".join([*picture, "format=yuv420p"]) + "[v]")
         sound = "[0:a]"
         if p.music:
@@ -196,8 +231,8 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         else:
             graph.append(f"{sound}anull[a]")
         args += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]"]
-        ffmpeg.run([*args, "-c:v", "libx264", "-preset", "veryfast", "-crf", 20, "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "out.mp4"], cwd=work)
+        ffmpeg.run([*args, "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", audio_rate, "-movflags", "+faststart", "out.mp4"], cwd=work)
         os.replace(work / "out.mp4", out)
         progress(1.0)
     finally:
