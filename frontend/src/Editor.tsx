@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, LOOKS, type Caption, type Clip, type Look, type Plan, type Project, type SavedPlan } from './api'
+import {
+  api, LOOKS, size, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
+  type Shape,
+} from './api'
 
 const time = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 const text = (c: Caption) => c.words.map((w) => w.text).join(' ')
@@ -24,6 +27,51 @@ function reword(c: Caption, value: string): Caption {
 function refade(clips: Clip[]): Clip[] {
   const on = clips.filter((c) => c.enabled)
   return clips.map((c) => ({ ...c, fade_in: c === on[0], fade_out: c === on[on.length - 1] }))
+}
+
+const SHAPES: [Shape, string][] = [['same', 'Same shape'], ['9:16', 'Vertical 9:16'], ['16:9', 'Wide 16:9'], ['1:1', 'Square 1:1']]
+const QUALITIES: [Quality, string][] = [['standard', 'Standard'], ['best', 'Best quality (bigger file)'], ['small', 'Small file for sharing (720p)']]
+const shapeName = (s: Shape) => SHAPES.find(([v]) => v === s)![1]
+const qualityName = (q: Quality) => ({ standard: 'standard', best: 'best quality', small: 'small file' })[q]
+
+/** Other shapes and qualities of the finished video. They are made beside it and kept until the next change. */
+function Exports({ project, act, editable }: { project: Project; act: (w: () => Promise<unknown>) => void; editable: boolean }) {
+  const [files, setFiles] = useState<ExportFile[]>([])
+  const [shape, setShape] = useState<Shape>('same')
+  const [quality, setQuality] = useState<Quality>('small')
+  const { id, status, rendered } = project
+  useEffect(() => {
+    if (status !== 'working') api.exports(id).then(setFiles, () => setFiles([]))
+  }, [id, status, rendered])
+  if (!editable && !files.length) return null
+  const same = shape === 'same' && quality === 'standard'
+  return (
+    <div className="exports">
+      <strong>Export</strong>
+      {editable && (
+        <div className="row">
+          <select aria-label="Shape" value={shape} onChange={(e) => setShape(e.target.value as Shape)}>
+            {SHAPES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </select>
+          <select aria-label="Quality" value={quality} onChange={(e) => setQuality(e.target.value as Quality)}>
+            {QUALITIES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </select>
+          <button disabled={same} title={same ? 'That is the video above: use Download' : ''}
+            onClick={() => act(() => api.exportVideo(id, shape, quality))}>Make it</button>
+        </div>
+      )}
+      {files.length > 0 && (
+        <ul>
+          {files.map((f) => (
+            <li key={f.file}>
+              <a href={`/api/projects/${id}/exports/${f.file}`}>{shapeName(f.shape)}, {qualityName(f.quality)}</a>
+              <small> {size(f.bytes)}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
 }
 
 type Props = { project: Project; refresh: () => Promise<void>; close: () => void }
@@ -82,10 +130,25 @@ export function Editor({ project, refresh, close }: Props) {
       act(async () => { await api.remove(id); close() })
   }
 
+  function rename() {
+    const name = prompt('A new name for this video:', project.name)
+    if (name && name.trim() && name.trim() !== project.name) act(() => api.rename(id, name.trim()))
+  }
+
+  function forget() {
+    if (confirm('Delete the editor\'s copies of your original files? The finished video and its exports stay, but the video ' +
+      'can\'t be changed any more. Your own files elsewhere are not touched.'))
+      act(() => api.deleteOriginals(id))
+  }
+
+  const deleted = !!project.originals_deleted
   const header = (
     <header>
       <h2>{project.name}</h2>
+      <button className="quiet" onClick={rename}>Rename</button>
+      <span className="grow" />
       {status === 'ready' && <a className="button primary" href={`/api/projects/${id}/result.video?download=true`}>Download</a>}
+      {status === 'ready' && !deleted && <button onClick={forget}>Delete originals</button>}
       {status !== 'working' && <button onClick={remove}>Delete</button>}
     </header>
   )
@@ -98,6 +161,26 @@ export function Editor({ project, refresh, close }: Props) {
           <strong>{project.stage}</strong>
           <progress value={project.progress} aria-label="Progress" />
           <span>You can leave this page open and carry on with something else.</span>
+          <button disabled={project.stage === 'Stopping'} onClick={() => act(() => api.stop(id))}>
+            {project.stage === 'Stopping' ? 'Stopping…' : 'Stop'}
+          </button>
+          {error && <p className="error" role="alert">{error}</p>}
+        </div>
+      </>
+    )
+
+  if (deleted)
+    return (
+      <>
+        {header}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="editor">
+          <section className="preview">
+            <video controls key={`v${rendered}`} src={`/api/projects/${id}/result.video?v=${rendered}`} />
+            <p className="note">Your original files were deleted from the editor, so this video can't be changed any more.
+              The finished video and its exports are kept until you delete the project.</p>
+            <Exports project={project} act={act} editable={false} />
+          </section>
         </div>
       </>
     )
@@ -213,17 +296,21 @@ export function Editor({ project, refresh, close }: Props) {
                   value={saved.number}
                   onChange={(e) => {
                     const n = Number(e.target.value)
-                    act(async () => { const old = await api.plan(id, n); await api.savePlan(id, old.plan) })
+                    act(async () => { const old = await api.plan(id, n); await api.savePlan(id, old.plan, n) })
                   }}
                 >
-                  {saved.history.map((h) => (
-                    <option key={h.number} value={h.number}>
-                      {h.number === saved.number ? `Version ${h.number} (now)` : `Go back to version ${h.number}`}
-                    </option>
-                  ))}
+                  {saved.history.map((h) => {
+                    const what = h.label ? `: ${h.label.length > 60 ? h.label.slice(0, 58) + '…' : h.label}` : ''
+                    return (
+                      <option key={h.number} value={h.number}>
+                        {h.number === saved.number ? `Version ${h.number} (now)${what}` : `Go back to version ${h.number}${what}`}
+                      </option>
+                    )
+                  })}
                 </select>
               </label>
             )}
+            {status === 'ready' && <Exports project={project} act={act} editable />}
           </section>
           <section className="parts" aria-label="Parts of the video">
             <div className="bar">
