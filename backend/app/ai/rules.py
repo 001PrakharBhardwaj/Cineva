@@ -248,5 +248,6 @@ class RulesProvider:
     def analyse_frames(self, frames):
         raise NotImplementedError("Describing frames needs a local vision model, which is not installed")
 
-    def revise_edit_plan(self, plan, request):
-        raise NotImplementedError("Change requests in plain words arrive in phase 5")
+    def read_change(self, text: str, names: dict[str, str]):
+        from .revise import read_change
+        return read_change(text, names)

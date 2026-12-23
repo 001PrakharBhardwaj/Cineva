@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS plans(
   created TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
   PRIMARY KEY(project, number));
 """
-JSON_FIELDS = ("options", "media", "timings", "files")
+JSON_FIELDS = ("options", "media", "timings", "files", "reply")
 
 
 @contextmanager
@@ -39,6 +39,9 @@ def init() -> None:
         if "files" not in [r[1] for r in c.execute("PRAGMA table_info(projects)")]:
             # Phase 2: a project can hold several files. Older projects have one, in "source".
             c.execute("ALTER TABLE projects ADD COLUMN files TEXT")
+        if "reply" not in [r[1] for r in c.execute("PRAGMA table_info(projects)")]:
+            # Phase 5: the editor's answer to the last change request.
+            c.execute("ALTER TABLE projects ADD COLUMN reply TEXT")
         c.execute("UPDATE projects SET status='failed', error='The app was closed before this finished.' "
                   "WHERE status='working'")
 

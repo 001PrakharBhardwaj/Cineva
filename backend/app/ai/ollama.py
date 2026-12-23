@@ -14,6 +14,7 @@ from .. import config
 from ..schema import Caption, EditPlan, Options, Zoom
 from .base import Analysis
 from .request import Request, merge, rules_request
+from .revise import Change, Revision, read_change
 from .rules import RulesProvider, importance_by_rules, shorten
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,31 @@ pace: fast, relaxed, normal, or not mentioned.
 look: warm, cool, cinematic, bright, moody, black_and_white, vivid, none (natural colours), or not mentioned.
 
 Request: """
+
+
+CHANGE = """A user watched a video edit and asks for a change. Turn the request into steps.
+
+action: remove (cut it), shorten, lengthen, restore (bring a cut part back), replace (use other footage),
+improve (the user dislikes it but does not say how to fix it), move_first, move_last, or nothing when the
+request is not about one part of the video.
+part: intro (the opening), ending, shot (a numbered shot or part), words (the part where some words are said).
+shot: the shot's number, -1 for the last one, 0 when not said.
+words: the words said in that part, or "" when not said.
+seconds: how many seconds, or 0 when not said.
+
+Request: """
+
+
+class Step(BaseModel):
+    action: Literal["nothing", "remove", "shorten", "lengthen", "restore", "replace", "improve", "move_first", "move_last"]
+    part: Literal["intro", "ending", "shot", "words"]
+    shot: int
+    words: str
+    seconds: float
+
+
+class Steps(BaseModel):
+    steps: list[Step]
 
 
 class Reading(BaseModel):
@@ -112,6 +138,42 @@ class OllamaProvider(RulesProvider):
         scores = self.score(lines)
         good = [i for i, v in enumerate(scores) if v >= 4]
         return sorted(good, key=lambda i: (-scores[i], i))[:max(1, len(lines) // 4)]
+
+    def importance(self, lines: list[str]) -> list[int]:
+        out = []
+        for at in range(0, len(lines), BATCH):
+            out += self.score(lines[at:at + BATCH])
+        return out
+
+    def read_change(self, text: str, names: dict[str, str]) -> Revision:
+        """Rules first. The model is asked only about the parts of the request the rules could not read."""
+        rev = read_change(text, names)
+        if not rev.unread:
+            return rev
+        unread = " and ".join(rev.unread)
+        try:
+            steps = self.ask(CHANGE + unread.replace("\n", " ")[:600], Steps).steps[:4]
+            setting = self.read_request(unread)
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("Local model could not read the change, using rules only: %s", e)
+            return rev
+        found = []
+        for st in steps:
+            if st.action == "nothing" or (st.part == "shot" and not -50 <= st.shot <= 3000):
+                continue
+            where = {"words": "about"}.get(st.part, st.part)
+            if (where == "shot" and st.shot == 0) or (where == "about" and not st.words.strip()):
+                continue
+            found.append(Change(action=st.action, where=where, number=st.shot if where == "shot" else None,
+                                ordinal=where == "shot" and st.shot < 0, text=st.words.strip()[:120] or None,
+                                seconds=st.seconds if 0 < st.seconds <= 600 else None))
+        rev.changes += found
+        if setting.pace or setting.look:
+            rev.settings.pace = rev.settings.pace or setting.pace
+            rev.settings.look = rev.settings.look or setting.look
+        if found or setting.pace or setting.look:
+            rev.unread = []
+        return rev
 
     def read_request(self, prompt: str) -> Request:
         rules = rules_request(prompt)

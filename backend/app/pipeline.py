@@ -6,10 +6,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import config, db, media, speech, style
+from . import config, db, media, saved, speech, style
 from .ai import Analysis, choose_provider
 from .ai.montage import Song
 from .ai.request import Request, apply, describe, finish, fit
+from .ai.revise import Context, revise
 from .ffmpeg import FFmpegError
 from .render import render
 from .schema import EditPlan, Media, Options
@@ -136,6 +137,7 @@ def _run(id: str, plan_first: bool) -> None:
             provider = choose_provider()
             o, st = study(folder, o, stage)
             o, request = read(o, provider, stage)
+            keep(id, folder, o, items, song)
             stage("Planning the edit", 0.52)
             plan = provider.create_montage_plan(items, song, o)
             plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o.mode)
@@ -152,6 +154,7 @@ def _run(id: str, plan_first: bool) -> None:
             provider = choose_provider()
             o, st = study(folder, o, stage)
             o, request = read(o, provider, stage)
+            keep(id, folder, o, [a], None)
             stage("Planning the edit", 0.52)
             plan = finished(styled(provider.create_edit_plan(a, o), st, a.frames, o.mode), request, o.mode)
             validate_plan(plan, {p["source"]: a.media})
@@ -162,21 +165,98 @@ def _run(id: str, plan_first: bool) -> None:
             saved = db.plan(id)
             plan, number = EditPlan.model_validate(saved["plan"]), saved["number"]
             all_media = media_of(p)
-        stage("Making the video", 0.55)
-        render(plan, folder, all_media, folder / "result.mp4",
-               lambda f: stage("Making the video", 0.55 + 0.45 * f))
-        timings["render"] = round(time.perf_counter() - t, 1)
-        db.update(id, status="ready", stage="Ready", progress=1, rendered=number, timings=json.dumps(timings))
+        make(id, plan, number, folder, all_media, timings, t)
     except Exception as e:
-        log.exception("Project %s failed", id)
-        if isinstance(e, FFmpegError):
-            message = "The video could not be made. FFmpeg said: " + str(e)[-300:]
-        elif isinstance(e, (ValueError, RuntimeError)):
-            message = str(e)
+        failed(id, e)
+
+
+def keep(id: str, folder: Path, o: Options, items: list[Analysis], song: Song | None) -> None:
+    """Keep the analysis, and the settings in force after the reference and the request, for later changes."""
+    saved.save(folder, items, song)
+    db.update(id, options=o.model_dump_json())
+
+
+def make(id: str, plan: EditPlan, number: int, folder: Path, all_media: dict, timings: dict, t: float) -> None:
+    db.update(id, stage="Making the video", progress=0.55)
+    render(plan, folder, all_media, folder / "result.mp4",
+           lambda f: db.update(id, stage="Making the video", progress=round(0.55 + 0.45 * f, 3)))
+    timings["render"] = round(time.perf_counter() - t, 1)
+    db.update(id, status="ready", stage="Ready", progress=1, rendered=number, timings=json.dumps(timings))
+
+
+def failed(id: str, e: Exception) -> None:
+    log.exception("Project %s failed", id)
+    if isinstance(e, FFmpegError):
+        message = "The video could not be made. FFmpeg said: " + str(e)[-300:]
+    elif isinstance(e, (ValueError, RuntimeError)):
+        message = str(e)
+    else:
+        message = "Something went wrong. The server window shows the details."
+    db.update(id, status="failed", error=message)
+
+
+def context(p: dict, plan: EditPlan, provider) -> Context:
+    """Everything a change request may need, from what was kept when the video was made."""
+    folder = config.PROJECTS / p["id"]
+    o = Options.model_validate(p["options"])
+    kept = saved.load(folder)
+    items, song = kept if kept else (None, None)
+    names = {f["file"]: f["name"] for f in p["files"]} if p["files"] else {p["source"]: p["name"]}
+    first = db.plan(p["id"], 1)
+    music = EditPlan.model_validate(first["plan"]).music if first else None
+
+    def replan(changed: Options) -> EditPlan:
+        if o.mode == "montage":
+            return provider.create_montage_plan(items, song, changed)
+        return provider.create_edit_plan(items[0], changed)
+
+    return Context(mode=o.mode, media=media_of(p), options=o, names=names, items=items, song=song,
+                   first_music=music or plan.music, judge=getattr(provider, "importance", None),
+                   replan=replan if items else None)
+
+
+def _revise(id: str, text: str, before: tuple[str, str | None]) -> None:
+    """Read a change request, apply it to the latest plan and make the video again."""
+    p, t = db.project(id), time.perf_counter()
+    if p is None:
+        return
+    reply = {"request": text, "done": [], "not_done": [], "version": None}
+    try:
+        db.update(id, stage="Reading your change", progress=0.1)
+        latest = db.plan(id)
+        plan = EditPlan.model_validate(latest["plan"])
+        provider = choose_provider()
+        names = {f["file"]: f["name"] for f in p["files"]} if p["files"] else {p["source"]: p["name"]}
+        rev = provider.read_change(text, names)
+        options = None
+        if rev.undo:
+            if latest["number"] <= 1:
+                new, reply["not_done"] = None, ["there is no earlier version to go back to"]
+            else:
+                new = EditPlan.model_validate(db.plan(id, latest["number"] - 1)["plan"])
+                reply["done"] = [f"went back to version {latest['number'] - 1}"]
+        elif rev.empty():
+            new, reply["not_done"] = None, [f"“{text}” (I could not tell what to change)"]
         else:
-            message = "Something went wrong. The server window shows the details."
-        db.update(id, status="failed", error=message)
+            db.update(id, stage="Changing the edit", progress=0.3)
+            out = revise(plan, rev, context(p, plan, provider))
+            new, options, reply["done"], reply["not_done"] = out.plan, out.options, out.done, out.not_done
+        if new is None:
+            db.update(id, status=before[0], error=before[1], stage="Ready", progress=1, reply=json.dumps(reply))
+            return
+        all_media = media_of(p)
+        validate_plan(new, all_media)
+        number = db.save_plan(id, new.model_dump_json())
+        reply["version"] = number
+        db.update(id, reply=json.dumps(reply), **({"options": options.model_dump_json()} if options else {}))
+        make(id, new, number, config.PROJECTS / id, all_media, p["timings"] or {}, t)
+    except Exception as e:
+        failed(id, e)
 
 
 def submit(id: str, plan_first: bool):
     return queue.submit(_run, id, plan_first)
+
+
+def submit_change(id: str, text: str, before: tuple[str, str | None]):
+    return queue.submit(_revise, id, text, before)

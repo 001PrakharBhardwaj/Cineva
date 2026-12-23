@@ -18,8 +18,10 @@ export type ProjectFile = { file: string; name: string; kind: 'video' | 'photo' 
 export type Project = {
   id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
   progress: number; error: string | null; rendered: number | null; footage: number | null
-  source: string; files: ProjectFile[] | null
+  source: string; files: ProjectFile[] | null; reply: Reply | null
 }
+/** The editor's answer to the last change request. version is the plan it made, or null when nothing changed. */
+export type Reply = { request: string; done: string[]; not_done: string[]; version: number | null }
 export type Clip = {
   id: string; source: string; start: number; end: number; enabled: boolean
   kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number
@@ -73,6 +75,10 @@ export const api = {
   remove: (id: string) => call<void>(`/projects/${id}`, { method: 'DELETE' }),
   retry: (id: string) => call<Project>(`/projects/${id}/retry`, { method: 'POST' }),
   plan: (id: string, number?: number) => call<SavedPlan>(`/projects/${id}/plan${number ? `?number=${number}` : ''}`),
+  revise: (id: string, request: string) =>
+    call<Project>(`/projects/${id}/revise`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request }),
+    }),
   savePlan: (id: string, plan: Plan) =>
     call<Project>(`/projects/${id}/plan`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plan),

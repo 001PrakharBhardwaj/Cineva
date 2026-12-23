@@ -9,7 +9,7 @@ import psutil
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db, ffmpeg, media, pipeline
@@ -181,7 +181,29 @@ def change_plan(id: str, plan: EditPlan):
     if not db.claim(id):
         raise HTTPException(409, "This video is still being made")
     db.save_plan(id, plan.model_dump_json())
+    db.update(id, reply=None)
     pipeline.submit(id, plan_first=False)
+    return db.project(id)
+
+
+class ChangeRequest(BaseModel):
+    request: str = Field(min_length=1, max_length=600)
+
+
+@app.post("/api/projects/{id}/revise", status_code=202)
+def revise(id: str, body: ChangeRequest):
+    """Phase 5: change the edit with a request in plain words, such as "shorten the intro"."""
+    p = find(id)
+    text = " ".join(body.request.split())
+    if not text:
+        raise HTTPException(422, "Write what you would like changed")
+    if not p["media"] or db.plan(id) is None:
+        raise HTTPException(409, "This video has no edit to change yet")
+    before = (p["status"], p["error"])
+    if not db.claim(id):
+        raise HTTPException(409, "This video is still being made")
+    db.update(id, stage="Reading your change")
+    pipeline.submit_change(id, text, before)
     return db.project(id)
 
 

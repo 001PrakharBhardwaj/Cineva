@@ -113,3 +113,15 @@ em { font-style: normal; padding: 2px 0; }
 .ask small { font-size: 13px; }
 .inline { display: flex; gap: 6px; align-items: center; }
 .bar select { padding: 5px 8px; }
+
+/* Phase 5: change requests */
+.change { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.change .row { display: flex; gap: 6px; }
+.change input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+.change input:focus { border-color: var(--accent); outline: none; }
+.change small { font-size: 13px; }
+.reply { display: grid; gap: 2px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.preview .reply .asked { color: var(--quiet); font-style: italic; }
+.reply li { color: var(--ink); }
+.preview .reply .missed { color: var(--ink); }
+.shots .num { width: 22px; text-align: right; font-size: 13px; color: var(--quiet); font-variant-numeric: tabular-nums; }

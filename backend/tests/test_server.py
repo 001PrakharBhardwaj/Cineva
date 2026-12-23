@@ -102,3 +102,32 @@ def test_interrupted_work_is_marked_failed(client):
     db.add_project("x", "a.mp4", "source.mp4", "{}")
     db.init()
     assert db.project("x")["status"] == "failed"
+
+
+def test_change_requests_in_plain_words(client, clip):
+    id = upload(client, clip).json()["id"]
+    assert wait(client, id)["status"] == "ready"
+    assert (config.PROJECTS / id / "analysis.json").exists()  # kept for later changes
+    out = config.PROJECTS / id / "result.mp4"
+    before = media.probe(out).duration
+
+    assert client.post(f"/api/projects/{id}/revise", json={"request": "Cut the intro"}).status_code == 202
+    p = wait(client, id)
+    assert p["status"] == "ready" and p["rendered"] == 2, p["error"]
+    assert p["reply"]["version"] == 2 and "opening sentence" in p["reply"]["done"][0]
+    assert media.probe(out).duration < before - 0.5
+
+    assert client.post(f"/api/projects/{id}/revise", json={"request": "blue elephants"}).status_code == 202
+    p = wait(client, id)
+    assert p["status"] == "ready" and p["rendered"] == 2 and p["reply"]["version"] is None
+    assert "could not tell" in p["reply"]["not_done"][0]
+
+    assert client.post(f"/api/projects/{id}/revise", json={"request": "undo"}).status_code == 202
+    p = wait(client, id)
+    assert p["rendered"] == 3 and p["reply"]["done"] == ["went back to version 1"]
+    assert db.plan(id)["plan"] == db.plan(id, 1)["plan"]
+    assert abs(media.probe(out).duration - before) < 0.1
+
+    assert client.post(f"/api/projects/{id}/revise", json={"request": " "}).status_code == 422
+    assert client.post(f"/api/projects/{id}/revise", json={"request": "x" * 601}).status_code == 422
+    assert client.post("/api/projects/nothing/revise", json={"request": "undo"}).status_code == 404

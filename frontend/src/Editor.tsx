@@ -5,6 +5,11 @@ const time = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStar
 const text = (c: Caption) => c.words.map((w) => w.text).join(' ')
 const middle = (c: Caption) => (c.words[0].start + c.words[c.words.length - 1].end) / 2
 const UNDER_MUSIC = 0.25
+const CHANGES = {
+  talking: ['Cut the intro', 'Make it 30 seconds', 'Cut the part where I say …', 'Make the captions bigger', 'Warmer colours', 'Undo'],
+  montage: ['Shorten the intro', 'Replace the last shot', 'Move shot 3 to the start', 'Make it 20 seconds', 'Music quieter', 'Undo'],
+}
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** Put new words on an old caption, sharing its time out when the word count changes. */
 function reword(c: Caption, value: string): Caption {
@@ -30,6 +35,8 @@ export function Editor({ project, refresh, close }: Props) {
   const [original, setOriginal] = useState<Original | null>(null)
   const [song, setSong] = useState<Plan['music']>(null)
   const [error, setError] = useState('')
+  const [ask, setAsk] = useState('')
+  const askBox = useRef<HTMLInputElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const { id, status, rendered } = project
   const montage = !!project.files
@@ -152,7 +159,54 @@ export function Editor({ project, refresh, close }: Props) {
               {project.footage != null && `${time(project.footage)} of ${montage ? 'video' : 'footage'}, `}
               {time(kept)} after editing
             </p>
-            {plan.notes.map((n) => <p key={n} className="note">{n}</p>)}
+            <form
+              className="change"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const text = ask.trim()
+                if (text) act(async () => { await api.revise(id, text); setAsk('') })
+              }}
+            >
+              <label htmlFor="change"><strong>Ask for a change</strong></label>
+              <div className="row">
+                <input
+                  id="change" ref={askBox} value={ask} maxLength={600} disabled={!!changed} autoComplete="off"
+                  placeholder={montage ? 'For example: replace the last shot' : 'For example: cut the intro'}
+                  onChange={(e) => setAsk(e.target.value)}
+                />
+                <button className="primary" disabled={!ask.trim() || !!changed}>Change</button>
+              </div>
+              {changed ? (
+                <small>Update the video or discard your changes first.</small>
+              ) : (
+                <span className="examples">
+                  {CHANGES[montage ? 'montage' : 'talking'].map((x) => (
+                    <button
+                      key={x} type="button"
+                      onClick={() => {
+                        setAsk(x.replace(' …', ' '))
+                        if (x.endsWith('…')) setTimeout(() => askBox.current?.focus())
+                      }}
+                    >{x}</button>
+                  ))}
+                </span>
+              )}
+              {project.reply && (project.reply.version === null || project.reply.version === saved.number) && (
+                <div className="reply" role="status">
+                  <p className="asked">“{project.reply.request}”</p>
+                  {project.reply.done.length > 0 && (
+                    <ul>{project.reply.done.map((d) => <li key={d}>✓ {sentence(d)}</li>)}</ul>
+                  )}
+                  {project.reply.not_done.length > 0 && (
+                    <p className="missed">
+                      {project.reply.done.length ? 'Not done: ' : 'Nothing was changed. Not possible: '}
+                      {project.reply.not_done.join('; ')}.
+                    </p>
+                  )}
+                </div>
+              )}
+            </form>
+            {plan.notes.filter((n) => !n.startsWith('Changed: ')).map((n) => <p key={n} className="note">{n}</p>)}
             {saved.history.length > 1 && (
               <label>Version
                 <select
@@ -210,12 +264,13 @@ export function Editor({ project, refresh, close }: Props) {
             {montage ? (
               <>
                 <p className="hint">
-                  These are the shots, in order. Untick one to cut it, use the arrows to move it, or click its picture to
+                  These are the shots, in order. Untick one to cut it, use the arrows to move it, ask for a change by its number (“replace shot 3”), or click its picture to
                   watch that part of your file.{song && ' Every shot lasts a whole number of beats, so cuts stay on the beat after changes.'}
                 </p>
                 <ol className="shots">
                   {plan.clips.map((c, i) => (
                     <li key={c.id} className={c.enabled ? '' : 'cut'}>
+                      <span className="num" aria-hidden>{i + 1}</span>
                       <input type="checkbox" checked={c.enabled} aria-label={`Keep shot ${i + 1}`} onChange={(e) => setClip(c, e.target.checked)} />
                       <button className="shot" title="Watch this part of your file" onClick={() => playFrom(c.source, c.start)}>
                         <img src={`/api/projects/${id}/thumb/${encodeURIComponent(c.source)}?t=${((c.start + c.end) / 2).toFixed(1)}`} alt="" loading="lazy" />

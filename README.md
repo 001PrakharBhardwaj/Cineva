@@ -14,6 +14,11 @@ You can also give it a video whose editing you like. It measures that video's pa
 whether it cuts on the beat, and edits yours the same way. Only the style is copied: none of the reference's footage
 or music goes into your video. If you also write a request, your words win.
 
+Once a video is made, ask for changes in plain words under the video: "shorten the intro", "replace the last shot",
+"move shot 3 to the start", "cut the part where I say thanks for watching", "make the captions bigger", "music quieter",
+"make it 20 seconds" or "undo". Only the parts you name change; your own edits stay. The editor lists what it changed
+and what it couldn't do, and every change is a new version you can go back from.
+
 Everything runs on your own computer with free tools. No video is sent anywhere.
 
 ## Start
@@ -53,7 +58,8 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | Read the files: size, shots, loudness, faces, quality, shake, colour, the beat of a song | `backend/app/media.py` |
 | Learn the style of a reference video | `backend/app/style.py` |
 | Turn speech into timed words | `backend/app/speech.py` |
-| Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py` | `backend/app/ai/` |
+| Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py`. Change requests: `ai/revise.py` | `backend/app/ai/` |
+| Keep the analysis of a project's files, for later changes | `backend/app/saved.py` |
 | The edit plan format | `backend/app/schema.py` |
 | Check the plan before using it | `backend/app/validate.py` |
 | Make the video with FFmpeg | `backend/app/render.py` |
@@ -70,7 +76,7 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - [x] Phase 2: several clips and photos, with music (still to do: check it on real trip and event footage)
 - [x] Phase 3: editing from a written request
 - [x] Phase 4: copying the style of a reference video (still to do: check it on real reels and films)
-- [ ] Phase 5: change requests in plain words
+- [x] Phase 5: change requests in plain words
 - [ ] Phase 6: polish
 
 ## Known limits
@@ -90,6 +96,13 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - A talking video only cuts at pauses, so a fast reference makes it change framing more often rather than cut faster.
 - Shortening a talking video to a length relies on the local model to judge which sentences matter. Without it, only
   greetings and sign-offs are cut. A small model sometimes misjudges, so check what was cut: you can tick it back.
+- Change requests understand parts by place ("the intro", "the ending", "shot 3", "the last shot", "the part at 0:12"),
+  by words said in a talking video, and by file name. They can't pick a shot by what is in it ("the beach shot") yet.
+- Talking videos can't be reordered by request, and a part can't be made longer than what was said.
+- Swapping a shot, finding the strongest shot and changing the pace or a montage's length need the analysis kept with
+  each project since phase 5. For older projects, make the video again.
+- Changing the pace, or a montage's length, plans the edit again, so shots chosen by hand are chosen afresh (the colour,
+  captions and music settings stay).
 - The first montage with music after starting the editor takes about 15 seconds longer while the beat finder warms up.
 - Montages use the order you give the files. Phone files are named by time, so the page sorts them by name to start with.
 

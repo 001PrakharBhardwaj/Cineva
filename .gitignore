@@ -27,6 +27,20 @@ data/
 *.opus
 *.onnx
 *.log
+# Photos (the project itself has none)
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.bmp
+*.heic
+# What the editor writes next to your files: projects, kept analysis, thumbnails, test runs and scores
+projects/
+evaluation/
+test_media/
+analysis.json
+thumbs/
+scores.csv
 
 # Secrets and per-computer settings
 .env

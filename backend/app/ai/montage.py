@@ -127,13 +127,43 @@ def share(items: list[Analysis], slots: int) -> list[int]:
     return counts
 
 
+def window_value(times: np.ndarray, scores: np.ndarray, cuts: np.ndarray, s: float, e: float) -> float:
+    """How good the stretch s to e of a video is: its frames' scores, less a penalty for crossing a scene cut."""
+    inside = scores[(times >= s) & (times <= e)] if len(times) else np.zeros(0)
+    if not len(inside) and len(times):
+        inside = scores[[np.argmin(np.abs(times - (s + e) / 2))]]
+    quality = float(inside.mean() if len(inside) else 0) + 0.3 * float(inside.min() if len(inside) else 0)
+    crosses = bool(len(cuts) and ((cuts > s + 0.1) & (cuts < e - 0.1)).any())
+    return quality - 0.35 * crosses
+
+
+def usable_range(a: Analysis) -> tuple[float, float]:
+    lo, hi = EDGE, a.media.duration - EDGE
+    return (lo, hi) if hi - lo >= MIN_SHOT else (0.0, a.media.duration)
+
+
+def best_window(a: Analysis, length: float, taken: list[tuple[float, float]], score_range):
+    """The best stretch of one video of this length that overlaps none of the taken ones, or None."""
+    times, scores, cuts = np.array([f.time for f in a.frames]), frame_scores(a.frames, score_range), np.array(a.scenes)
+    lo, hi = usable_range(a)
+    if hi - lo < length - 1e-6:
+        lo, hi = 0.0, a.media.duration
+    best = None
+    for s in np.arange(lo, hi - length + 1e-6, 0.2):
+        e = s + length
+        if any(s < te + 0.15 and ts - 0.15 < e for ts, te in taken):
+            continue
+        v = window_value(times, scores, cuts, s, e)
+        if best is None or v > best[2]:
+            best = (float(s), float(e), v)
+    return best
+
+
 def pick_windows(a: Analysis, lengths: list[float], score_range) -> list[tuple[float, float, float]]:
     """The best stretch of the video for each shot, in the video's own order, never overlapping."""
     times = np.array([f.time for f in a.frames])
     scores = frame_scores(a.frames, score_range)
-    lo, hi = EDGE, a.media.duration - EDGE
-    if hi - lo < MIN_SHOT:
-        lo, hi = 0.0, a.media.duration
+    lo, hi = usable_range(a)
     cuts = np.array(a.scenes)
     k, out, taken = len(lengths), [], []
     for j, length in enumerate(lengths):
@@ -144,14 +174,9 @@ def pick_windows(a: Analysis, lengths: list[float], score_range) -> list[tuple[f
             e = s + length
             if any(s < te + 0.15 and ts - 0.15 < e for ts, te in taken):
                 continue
-            inside = scores[(times >= s) & (times <= e)] if len(times) else np.zeros(0)
-            if not len(inside) and len(times):
-                inside = scores[[np.argmin(np.abs(times - (s + e) / 2))]]
-            quality = float(inside.mean() if len(inside) else 0) + 0.3 * float(inside.min() if len(inside) else 0)
-            crosses = bool(len(cuts) and ((cuts > s + 0.1) & (cuts < e - 0.1)).any())
             centre = (s + e) / 2
             near = 0.25 if region[0] <= centre <= region[1] else -0.1 * abs(centre - sum(region) / 2) / (hi - lo)
-            value = quality + near - 0.35 * crosses
+            value = window_value(times, scores, cuts, s, e) + near
             if best is None or value > best[2]:
                 best = (float(s), float(e), value)
         if best is None:
