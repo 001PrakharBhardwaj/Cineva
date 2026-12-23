@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db, ffmpeg, media, pipeline, privacy
 from .ai.ollama import OllamaProvider
+from .ai.transitions import dress
 from .schema import EditPlan, Options
 from .validate import PlanError, validate_plan
 
@@ -344,6 +345,7 @@ def change_plan(id: str, plan: EditPlan, back_to: int | None = None):
     changeable(p)
     if not p["media"]:
         raise HTTPException(409, "This project has no plan to change yet")
+    plan = dress(plan, pipeline.media_of(p))  # transitions and beat zooms follow the shots where they now are
     try:
         validate_plan(plan, pipeline.media_of(p))
     except PlanError as e:

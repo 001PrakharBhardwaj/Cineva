@@ -9,8 +9,13 @@ export type Options = {
   length: number
   keep_sound: boolean
   prompt: string | null
+  transitions?: TransitionStyle
   reference_name?: string | null
 }
+export type Transition = 'cut' | 'dissolve' | 'fade_black' | 'slide' | 'wipe' | 'zoom' | 'whip'
+export type TransitionStyle = 'auto' | 'none' | 'smooth' | 'dynamic' | 'fade_black' | 'slide' | 'zoom' | 'whip'
+export const TRANSITIONS: [TransitionStyle, string][] = [['none', 'Straight cuts'], ['smooth', 'Smooth dissolves'],
+  ['dynamic', 'Lively mix'], ['fade_black', 'Fade through black'], ['slide', 'Slides'], ['zoom', 'Zooms'], ['whip', 'Whips']]
 export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid'
 export const LOOKS: [Look, string][] = [['none', 'As filmed'], ['warm', 'Warm'], ['cool', 'Cool'], ['cinematic', 'Cinematic'],
   ['bright', 'Bright'], ['moody', 'Dark and moody'], ['black_and_white', 'Black and white'], ['vivid', 'Vivid']]
@@ -30,6 +35,7 @@ export type Clip = {
   id: string; source: string; start: number; end: number; enabled: boolean
   kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number
   volume: number; fade_in: boolean; fade_out: boolean
+  transition: Transition; transition_seconds: number; punches: number[]
 }
 export type Music = { source: string; start: number; volume: number; beats: number[] }
 export type Word = { text: string; start: number; end: number }
@@ -38,6 +44,7 @@ export type Plan = {
   version: 1; width: number; height: number; fps: number; show_captions: boolean
   clips: Clip[]; captions: Caption[]; music: Music | null; look: Look
   caption_size: 'small' | 'medium' | 'large'; caption_position: 'bottom' | 'middle' | 'top'; planned_by: string; notes: string[]
+  transitions: TransitionStyle; beat_zooms: boolean
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {

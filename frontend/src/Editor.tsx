@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  api, LOOKS, size, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
-  type Shape,
+  api, LOOKS, TRANSITIONS, size, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
+  type Shape, type TransitionStyle,
 } from './api'
 
 const time = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
@@ -333,6 +333,18 @@ export function Editor({ project, refresh, close }: Props) {
                   {LOOKS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
                 </select>
               </label>
+              <label className="inline">Transitions
+                <select value={plan.transitions === 'auto' ? 'none' : plan.transitions}
+                  onChange={(e) => setPlan({ ...plan, transitions: e.target.value as TransitionStyle })}>
+                  {TRANSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+                </select>
+              </label>
+              {montage && plan.music && (
+                <label className="check">
+                  <input type="checkbox" checked={plan.beat_zooms} onChange={(e) => setPlan({ ...plan, beat_zooms: e.target.checked })} />
+                  Zooms on the beat
+                </label>
+              )}
               {!montage && plan.show_captions && (
                 <>
                   <label className="inline">Captions
@@ -353,7 +365,7 @@ export function Editor({ project, refresh, close }: Props) {
               <>
                 <p className="hint">
                   These are the shots, in order. Untick one to cut it, use the arrows to move it, ask for a change by its number (“replace shot 3”), or click its picture to
-                  watch that part of your file.{song && ' Every shot lasts a whole number of beats, so cuts stay on the beat after changes.'}
+                  watch that part of your file.{song && ' Every shot lasts a whole number of beats, so cuts stay on the beat after changes, and transitions move with the shots.'}
                 </p>
                 <ol className="shots">
                   {plan.clips.map((c, i) => (

@@ -20,6 +20,7 @@ from . import montage as mt
 from .base import Analysis
 from .request import NUMBERS, Request, fit, rules_request, said
 from .rules import LEEWAY, PUNCH, importance_by_rules, shorten
+from .transitions import dress
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +198,13 @@ def read_settings(c: str, rev: Revision) -> bool:
             elif v is not None:
                 setattr(rev.settings, k, v)
 
+    if said(c, r"\btransitions?\b|\bdissolves?\b|\bcross[\s-]?fad|\bbeat zooms?|\bzoom punch|\bon the beats?\b|"
+               r"\bdips? to black"):
+        r = rules_request(c)
+        if r.transitions is None and r.beat_zooms is None:
+            rev.unread.append(c)
+        take(r)
+        return True
     if said(c, r"\b(captions?|subtitles?|subs)\b"):
         r = rules_request(c)
         if said(c, r"\b(bigger|larger|increase|grow|enlarge)\b"):
@@ -950,6 +958,23 @@ class Editing:
             self.not_done.append("captions in montages")
         if s.zooms is not None:
             self.zooms(s.zooms)
+        if s.transitions and s.transitions != p.transitions:
+            p.transitions = s.transitions
+            self.option_changes["transitions"] = s.transitions
+            from .request import TRANSITION_NAMES
+            self.done.append("took the transitions out: straight cuts" if s.transitions == "none"
+                             else f"used {TRANSITION_NAMES[s.transitions]}")
+        elif s.transitions:
+            self.not_done.append("it already has those transitions")
+        if s.beat_zooms is not None:
+            if not self.montage or not p.music:
+                self.not_done.append("zooms on the beat need a montage with music")
+            elif s.beat_zooms != p.beat_zooms:
+                p.beat_zooms = s.beat_zooms
+                self.option_changes["beat_zooms"] = s.beat_zooms
+                self.done.append("added zooms on the beat" if s.beat_zooms else "took out the zooms on the beat")
+        if s.zooms is False and p.beat_zooms:
+            p.beat_zooms = False
         if self.montage:
             self.sound(rev, s)
             if s.open_with_best:
@@ -1105,6 +1130,7 @@ class Editing:
         on = self.on()
         if on:
             on[0].fade_in, on[-1].fade_out = fade_in, fade_out
+        dress(self.p, self.ctx.media)
 
 
 def size_for(plan: EditPlan, media: dict[str, Media], mode: str, aspect: str) -> tuple[int, int]:
@@ -1119,6 +1145,7 @@ def size_for(plan: EditPlan, media: dict[str, Media], mode: str, aspect: str) ->
 def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     """Settings chosen on the old plan that a fresh plan should keep."""
     new.look, new.grade = old.look, old.grade
+    new.transitions, new.beat_zooms = old.transitions, old.beat_zooms
     new.caption_size, new.caption_position, new.show_captions = old.caption_size, old.caption_position, old.show_captions
     new.notes = [n for n in old.notes]
     if montage:

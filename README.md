@@ -4,7 +4,9 @@ Two ways to edit, both automatic:
 
 - **Talking video:** give it a video of someone talking. It cuts the pauses, keeps the speaker in frame, adds zooms and captions.
 - **Montage:** give it videos and photos from a trip or an event, and a song if you like. It picks the best moments, leaves
-  out dark, blurry and shaky footage, and cuts the shots on the beat of the song.
+  out dark, blurry and shaky footage, and cuts the shots on the beat of the song. It adds transitions between shots
+  (smooth dissolves for calm edits; a lively mix of cuts, zooms, whips and slides for fast ones) and quick zooms on
+  strong beats. Transitions are centred on the cuts, so the beat timing never shifts.
 
 For either one you can also describe what you want in your own words, such as "30 seconds, cinematic, start with the
 best shot" or "under a minute, fast, big captions at the top". The editor understands length, pace, shape, colour
@@ -64,6 +66,7 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | Read the files: size, shots, loudness, faces, quality, shake, colour, the beat of a song | `backend/app/media.py` |
 | Learn the style of a reference video | `backend/app/style.py` |
 | Turn speech into timed words | `backend/app/speech.py` |
+| Transitions between shots and zooms on the beat | `backend/app/ai/transitions.py` |
 | Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py`. Change requests: `ai/revise.py` | `backend/app/ai/` |
 | Keep the analysis of a project's files, for later changes | `backend/app/saved.py` |
 | How long projects are kept, deleting originals, space used | `backend/app/privacy.py` |
@@ -111,6 +114,9 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   each project since phase 5. For older projects, make the video again.
 - Changing the pace, or a montage's length, plans the edit again, so shots chosen by hand are chosen afresh (the colour,
   captions and music settings stay).
+- Transitions: dissolve, fade through black, slide, wipe, zoom and whip. Spin, glitch, 3D and light-leak transitions are
+  not available. Talking videos use plain cuts unless you ask for transitions. Style copying does not copy a
+  reference's transitions yet: a calm reference gets dissolves, a quick one a lively mix.
 - Rendering uses the processor. The graphics card's encoder was tried on this computer and was no faster, with
   bigger files. Colour looks add a few seconds to every render.
 - Stopping takes effect between steps of the local AI model, so it can take a few seconds while the model is thinking.

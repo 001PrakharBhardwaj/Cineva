@@ -35,7 +35,10 @@ CAPTION_SCALE = {"small": 0.75, "medium": 1.0, "large": 1.3}
 # Final encoding: (largest short side or None, x264 preset, quality CRF, audio bitrate)
 QUALITY = {"standard": (None, "veryfast", 20, "160k"), "best": (None, "medium", 17, "192k"),
            "small": (720, "veryfast", 26, "128k")}
-CACHE_VERSION = 1  # raise when render_clip changes, so old pieces are not reused
+CACHE_VERSION = 2  # raise when render_clip changes, so old pieces are not reused
+XFADE = {"dissolve": "fade", "fade_black": "fadeblack", "slide": "slideleft", "wipe": "smoothleft", "zoom": "zoomin",
+         "whip": "hblur"}  # FFmpeg's names for each transition
+PUNCH, PUNCH_IN, PUNCH_OUT = 0.1, 0.07, 0.23  # a beat zoom: how far, and seconds to push in and to come back
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
 
@@ -47,11 +50,25 @@ def frames_of(c: Clip, fps: int) -> int:
     return max(1, round((c.end - c.start) * fps))
 
 
-def video_filter(c: Clip, m: Media, p: EditPlan) -> str:
+def punches(c: Clip, fps: int, head: int) -> str:
+    """Extra zoom for the beat zooms: a quick push in and back, at each punch."""
+    up, down = max(1, round(PUNCH_IN * fps)), max(1, round(PUNCH_OUT * fps))
+    terms = []
+    for t in c.punches:
+        f = head + round(t * fps)
+        terms.append(f"{PUNCH}*if(between(on,{f},{f + up}),(on-{f})/{up},"
+                     f"if(between(on,{f + up},{f + up + down}),1-(on-{f + up})/{down},0))")
+    return "+" + "+".join(terms) if terms else ""
+
+
+def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, pad: int = 0) -> str:
+    """head and tail are extra frames before and after the clip, overlapped by transitions.
+    pad of them are a held first frame, where the video has no footage before the clip."""
     W, H, n = p.width, p.height, frames_of(c, p.fps)
+    total = head + n + tail
     ratio = W / H
     cw, ch = min(m.width, m.height * ratio), min(m.height, m.width / ratio)
-    still = c.zoom.start == c.zoom.end
+    still = c.zoom.start == c.zoom.end and not c.punches
     z = c.zoom.start if still else 1.0
     cw, ch = cw / z, ch / z
     x = min(max(c.focus_x * m.width - cw / 2, 0), m.width - cw)
@@ -64,34 +81,44 @@ def video_filter(c: Clip, m: Media, p: EditPlan) -> str:
         fx, fy = (c.focus_x * m.width - x) / cw, (c.focus_y * m.height - y) / ch
         a, b = c.zoom.start, c.zoom.end
         f += [f"scale={W * 2}:{H * 2}:flags=bicubic:out_range=tv",
-              f"zoompan=z='{a}+({b - a:.4f})*on/{n}':x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}'"
-              f":d=1:s={W}x{H}:fps={p.fps}"]
-    f += ["setsar=1", "format=yuv420p", "tpad=stop_mode=clone:stop_duration=1"]
-    fade, length = min(FADE, n / p.fps / 3), n / p.fps
+              f"zoompan=z='{a}+({b - a:.4f})*on/{total}{punches(c, p.fps, head)}'"
+              f":x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}':d=1:s={W}x{H}:fps={p.fps}"]
+    f += ["setsar=1", "format=yuv420p"]
+    if pad:
+        f.insert(1, f"tpad=start_mode=clone:start={pad}")
+    f.append(f"tpad=stop_mode=clone:stop_duration={tail / p.fps + 1:.3f}")
+    fade, start, end = min(FADE, n / p.fps / 3), head / p.fps, (head + n) / p.fps
     if c.fade_in:
-        f.append(f"fade=t=in:d={fade:.3f}")
+        f.append(f"fade=t=in:st={start:.3f}:d={fade:.3f}")
     if c.fade_out:
-        f.append(f"fade=t=out:st={length - fade:.3f}:d={fade:.3f}")
+        f.append(f"fade=t=out:st={end - fade:.3f}:d={fade:.3f}")
     return ",".join(f)
 
 
-def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path) -> None:
+def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path, head: int = 0, tail: int = 0) -> None:
+    """One clip as a piece of video. Its sound is the clip alone; its picture has head and tail frames
+    more, for the transitions on either side to overlap."""
     n = frames_of(c, p.fps)
     length = n / p.fps
+    total = head + n + tail
+    pad, offset = 0, 0.0  # frames to hold where the footage starts too late; where the clip's sound starts
     if m.kind == "photo":  # a still picture, shown for as long as the clip lasts
-        args = ["-loop", 1, "-framerate", p.fps, "-t", f"{length + 0.5:.3f}", "-i", src]
+        args = ["-loop", 1, "-framerate", p.fps, "-t", f"{total / p.fps + 0.5:.3f}", "-i", src]
     else:
-        args = ["-ss", f"{c.start:.3f}", "-t", f"{c.end - c.start + 0.5:.3f}", "-i", src]
+        want = c.start - head / p.fps
+        start = max(0.0, want)
+        pad, offset = round((start - want) * p.fps), c.start - start
+        args = ["-ss", f"{start:.3f}", "-t", f"{c.end - start + tail / p.fps + 0.5:.3f}", "-i", src]
     if not m.has_audio:
         args += ["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"]
     # A few milliseconds of fade remove the click a hard audio cut makes; fades to black take longer.
     fin = min(FADE if c.fade_in else 0.012, length / 4)
     fout = min(FADE if c.fade_out else 0.012, length / 4)
     audio = (f"aresample={AUDIO_RATE}:async=1:first_pts=0,aformat=channel_layouts=stereo,apad,"
-             f"atrim=0:{length:.6f},volume={c.volume:.3f},"
+             f"atrim={offset:.6f}:{offset + length:.6f},asetpts=PTS-STARTPTS,volume={c.volume:.3f},"
              f"afade=t=in:d={fin:.4f},afade=t=out:st={length - fout:.4f}:d={fout:.4f}")
-    args += ["-map", "0:v:0", "-map", "0:a:0" if m.has_audio else "1:a:0", "-vf", video_filter(c, m, p),
-             "-af", audio, "-frames:v", n, "-threads", 4, "-c:v", "libx264", "-preset", "ultrafast", "-crf", 14,
+    args += ["-map", "0:v:0", "-map", "0:a:0" if m.has_audio else "1:a:0",
+             "-vf", video_filter(c, m, p, head, tail, pad), "-af", audio, "-frames:v", total, "-threads", 4, "-c:v", "libx264", "-preset", "ultrafast", "-crf", 14,
              "-c:a", "pcm_s16le", out]
     ffmpeg.run(args)
 
@@ -163,11 +190,34 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
     path.write_text(head + body, encoding="utf-8")
 
 
-def piece_name(c: Clip, m: Media, p: EditPlan) -> str:
+def piece_name(c: Clip, m: Media, p: EditPlan, head: int, tail: int) -> str:
     """A name that changes whenever anything that shapes this clip's rendered piece changes."""
-    what = {"v": CACHE_VERSION, "clip": c.model_dump(exclude={"id", "enabled", "kind"}), "media": m.model_dump(),
-            "size": [p.width, p.height, p.fps]}
+    clip = c.model_dump(exclude={"id", "enabled", "kind", "transition", "transition_seconds"})
+    what = {"v": CACHE_VERSION, "clip": clip, "media": m.model_dump(), "size": [p.width, p.height, p.fps],
+            "handles": [head, tail]}
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + ".mkv"
+
+
+def join(clips: list[Clip], names: list[str], heads: list[int], tails: list[int], fps: int):
+    """Inputs and filters that join the pieces, with a transition wherever a clip has one."""
+    args = [x for n in names for x in ("-i", f"../pieces/{n}")]
+    # Every piece on the same clock first: xfade refuses inputs whose time units differ.
+    graph = [f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS[p{i}]" for i in range(len(clips))]
+    acc, length = "[p0]", heads[0] + frames_of(clips[0], fps) + tails[0]
+    for i in range(1, len(clips)):
+        frames = heads[i] + frames_of(clips[i], fps) + tails[i]
+        if heads[i]:
+            d = 2 * heads[i]
+            graph.append(f"{acc}[p{i}]xfade=transition={XFADE[clips[i].transition]}:duration={d / fps:.6f}"
+                         f":offset={(length - d) / fps:.6f}[x{i}]")
+            length += frames - d
+        else:
+            graph.append(f"{acc}[p{i}]concat=n=2:v=1:a=0,settb=AVTB[x{i}]")
+            length += frames
+        acc = f"[x{i}]"
+    graph.append(f"{acc}null[joined]")
+    graph.append("".join(f"[{i}:a]" for i in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[sound]")
+    return args, graph
 
 
 def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progress=lambda f: None,
@@ -183,16 +233,21 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
     pieces.mkdir(exist_ok=True)
     try:
         clips = [c for c in p.clips if c.enabled]
-        names = [piece_name(c, media[c.source], p) for c in clips]
-        todo = {n: c for n, c in zip(names, clips) if not (pieces / n).exists()}
+        # Each transition is centred on its cut: the shot before it runs on by half of it, the shot after
+        # starts half of it early. The video keeps its length, so cuts stay on the beat and captions in place.
+        half = [0] + [max(1, round(c.transition_seconds * p.fps / 2)) if c.transition != "cut" else 0
+                      for c in clips[1:]]
+        heads, tails = half, half[1:] + [0]
+        names = [piece_name(c, media[c.source], p, h, t) for c, h, t in zip(clips, heads, tails)]
+        todo = {n: (c, h, t) for n, c, h, t in zip(names, clips, heads, tails) if not (pieces / n).exists()}
 
-        def make(c: Clip, name: str):
+        def make(c: Clip, name: str, head: int, tail: int):
             tmp = work / ("new-" + name)
-            render_clip(c, folder / c.source, media[c.source], p, tmp)
+            render_clip(c, folder / c.source, media[c.source], p, tmp, head, tail)
             os.replace(tmp, pieces / name)
 
         with ThreadPoolExecutor(WORKERS) as pool:
-            jobs = [pool.submit(make, c, n) for n, c in todo.items()]
+            jobs = [pool.submit(make, c, n, h, t) for n, (c, h, t) in todo.items()]
             try:
                 for done, j in enumerate(as_completed(jobs), 1):
                     j.result()
@@ -205,9 +260,13 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             for old in pieces.glob("*.mkv"):
                 if old.name not in names:
                     old.unlink(missing_ok=True)
-        (work / "list.txt").write_text("".join(f"file '../pieces/{n}'\n" for n in names))
         total = sum(frames_of(c, p.fps) for c in clips) / p.fps
-        args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], []
+        if any(half):
+            args, graph = join(clips, names, heads, tails, p.fps)
+        else:  # only cuts: the pieces simply follow each other
+            (work / "list.txt").write_text("".join(f"file '../pieces/{n}'\n" for n in names))
+            args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], ["[0:v]null[joined]", "[0:a]anull[sound]"]
+        song = len(args) // 2 if any(half) else 1  # the input number the song will have
         short, preset, crf, audio_rate = QUALITY[quality]
         picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
         if p.show_captions and p.captions:  # captions go on after the look, so they keep their colours
@@ -216,15 +275,15 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions
             k = short / min(p.width, p.height)
             picture.append(f"scale={even(p.width * k)}:{even(p.height * k)}:flags=bicubic")
-        graph.append("[0:v]" + ",".join([*picture, "format=yuv420p"]) + "[v]")
-        sound = "[0:a]"
+        graph.append("[joined]" + ",".join([*picture, "format=yuv420p"]) + "[v]")
+        sound = "[sound]"
         if p.music:
             # The song is cut to the video's length and fades out with it; the clips' sound plays under it.
             args += ["-ss", f"{p.music.start:.3f}", "-i", folder / p.music.source]
             fade = min(MUSIC_FADE, total / 3)
-            graph.append(f"[1:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,apad,atrim=0:{total:.4f},"
+            graph.append(f"[{song}:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,apad,atrim=0:{total:.4f},"
                          f"volume={p.music.volume:.3f},afade=t=out:st={total - fade:.4f}:d={fade:.4f}[m]")
-            graph.append("[0:a][m]amix=inputs=2:duration=first:normalize=0[mix]")
+            graph.append("[sound][m]amix=inputs=2:duration=first:normalize=0[mix]")
             sound = "[mix]"
         if p.music or any(media[c.source].has_audio and c.volume > 0 for c in clips):
             graph.append(f"{sound}loudnorm=I=-16:TP=-1.5:LRA=11,aresample={AUDIO_RATE}[a]")

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Options, type Project } from './api'
+import { api, TRANSITIONS, type Options, type Project, type TransitionStyle } from './api'
 
 const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'],
   ['te', 'Telugu'], ['mr', 'Marathi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
@@ -10,7 +10,7 @@ const EXAMPLES = {
   talking: ['Under 45 seconds, fast, big captions at the top', 'Keep the ums, warm look, wide for YouTube',
     'Calm pace, black and white, no zooms'],
   montage: ['30 seconds, cinematic, start with the best shot', 'Energetic and colourful, 15 seconds, music only',
-    'Slow and warm, like old summer memories'],
+    'Slow and warm, like old summer memories', 'Fast, zoom transitions, zooms on the beat'],
 }
 const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
 
@@ -38,7 +38,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   const [error, setError] = useState('')
   const [o, setO] = useState<Options>({
     mode: 'talking', aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal',
-    language: null, length: 30, keep_sound: true, prompt: null,
+    language: null, length: 30, keep_sound: true, prompt: null, transitions: 'auto',
   })
   const montage = o.mode === 'montage'
 
@@ -196,11 +196,19 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
           </select>
         </label>
         {montage ? (
-          <label>Length
-            <select value={o.length} onChange={(e) => setO({ ...o, length: Number(e.target.value) })}>
-              {[15, 30, 45, 60, 90].map((n) => <option key={n} value={n}>About {n} seconds</option>)}
-            </select>
-          </label>
+          <>
+            <label>Length
+              <select value={o.length} onChange={(e) => setO({ ...o, length: Number(e.target.value) })}>
+                {[15, 30, 45, 60, 90].map((n) => <option key={n} value={n}>About {n} seconds</option>)}
+              </select>
+            </label>
+            <label>Transitions
+              <select value={o.transitions} onChange={(e) => setO({ ...o, transitions: e.target.value as TransitionStyle })}>
+                <option value="auto">Chosen for the pace</option>
+                {TRANSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+              </select>
+            </label>
+          </>
         ) : (
           <label>Spoken language
             <select value={o.language ?? ''} onChange={(e) => setO({ ...o, language: e.target.value || null })}>

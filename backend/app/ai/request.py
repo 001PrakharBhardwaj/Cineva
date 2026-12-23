@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..schema import Aspect, CaptionPosition, CaptionSize, EditPlan, Look, Options, Pace
+from ..schema import Aspect, CaptionPosition, CaptionSize, EditPlan, Look, Options, Pace, TransitionStyle
 
 
 class Request(BaseModel):
@@ -26,6 +26,8 @@ class Request(BaseModel):
     remove_fillers: bool | None = Field(None, description="Whether to cut um and uh")
     keep_sound: bool | None = Field(None, description="Whether to keep the clips' own sound under the music")
     open_with_best: bool | None = Field(None, description="Start the video with its strongest shot")
+    transitions: TransitionStyle | None = Field(None, description="How shots give way to each other")
+    beat_zooms: bool | None = Field(None, description="Quick zooms on strong beats of the music")
     unsupported: list[str] = Field([], max_length=6, description="Things asked for that none of these fields cover")
 
 
@@ -48,7 +50,8 @@ NOT_YET = [  # things people ask for that the editor cannot do yet, and how to s
     (r"slow[\s-]*mo(tion)?", "slow motion"),
     (r"speed(ed)? up|time[\s-]*lapse|fast[\s-]*forward|\bspeed ramp", "speed changes"),
     (r"\breverse\b|\brewind\b", "playing clips backwards"),
-    (r"\b(wipe|glitch|whip|spin|slide|zoom) transitions?|\btransitions?\b", "special transitions (cuts and fades are used)"),
+    (r"\b(glitch|spin|3d|cube|page[\s-]?turn|morph|flash|light[\s-]?leak) transitions?",
+     "that kind of transition (dissolves, fades through black, slides, wipes, zooms and whips are available)"),
     (r"\btitles?\b|text overlay|\blogo\b|watermark", "titles, text overlays and logos"),
     (r"stickers?|emojis?|\bgifs?\b", "stickers and emoji"),
     (r"sound effects?|\bsfx\b|whoosh", "sound effects"),
@@ -56,6 +59,11 @@ NOT_YET = [  # things people ask for that the editor cannot do yet, and how to s
     (r"(landscape|sunset|beach|mountain|food|people|crowd|sky|city|car|dog|cat|water)s? (shots?|scenes?|clips?|views?)",
      "choosing shots by what is in them (the editor judges sharpness, light and steadiness, not content)"),
 ]
+
+
+TRANSITION_NAMES = {"auto": "transitions chosen for the pace", "none": "straight cuts, no transitions",
+                    "smooth": "smooth dissolves", "dynamic": "lively transitions", "fade_black": "fades through black",
+                    "slide": "slide transitions", "zoom": "zoom transitions", "whip": "whip transitions"}
 
 
 def seconds(text: str) -> int | None:
@@ -100,10 +108,15 @@ def rules_request(prompt: str) -> Request:
         r.caption_position = "middle"
     elif said(t, r"(captions?|subtitles?|text) (at|on) the bottom"):
         r.caption_position = "bottom"
-    if said(t, no + r" (any )?(zooms?|zooming)\b|don't zoom"):
+    if said(t, no + r" (any )?(zooms?|zooming)\b(?!\s*(transitions?|punch|on the beat))|don't zoom"):
         r.zooms = False
-    elif said(t, r"\bzoom"):
+    elif said(t, r"\bzoom(?!\s*(transitions?|punch|on the beat|between))"):
         r.zooms = True
+    r.transitions = transitions(t)
+    if said(t, r"\bno (beat zooms?|zoom punch(es)?)|without (the )?(beat zooms?|zoom punch(es)?)"):
+        r.beat_zooms = False
+    elif said(t, r"\b(zoom|punch)\w*( in)? (on|to|with) the (beats?|drops?)|\bbeat zooms?|\bzoom punch(es)?"):
+        r.beat_zooms = True
     looks = [name for name, pattern in LOOKS if said(t, pattern)]
     if looks:
         r.look = looks[0]
@@ -127,6 +140,29 @@ def rules_request(prompt: str) -> Request:
     return r
 
 
+def transitions(t: str) -> TransitionStyle | None:
+    """The kind of transitions asked for, if any."""
+    word = r"transitions?"
+    if said(t, r"\b(no|without|remove|drop|skip|hard|just|only|straight|plain|simple) (the |any |fancy )?(" + word +
+            r"|cuts)\b|\b(" + word + r") (off|out)\b"):
+        return "none"
+    if said(t, r"\b(smooth|soft|gentle|subtle|slow|calm|blend\w*)\b[\w\s]{0,12}\b" + word +
+            r"|\bdissolves?\b|\bcross[\s-]?fad(e|es|ing)\b"):
+        return "smooth"
+    if said(t, r"\b(fade|dip)s? (to|through|into) black\b[\w\s]{0,15}\b(" + word + r"|between)|\bblack " + word +
+            r"|\bdips? to black\b"):
+        return "fade_black"
+    if said(t, r"\bzoom " + word + r"|\bzoom (in )?between"):
+        return "zoom"
+    if said(t, r"\bwhip|\bswipe"):
+        return "whip"
+    if said(t, r"\b(slide|sliding|wipe)\w* " + word):
+        return "slide"
+    if said(t, r"\b" + word + r"\b"):
+        return "dynamic"
+    return None
+
+
 def merge(rules: Request, model: Request | None) -> Request:
     """The rules' answers, with gaps filled from the model's."""
     if model is None:
@@ -144,8 +180,11 @@ def apply(r: Request, o: Options) -> Options:
     """Options with the request's answers on top of what was chosen in the form."""
     changes = {k: v for k, v in {"pace": r.pace, "aspect": r.aspect, "captions": r.captions, "zooms": r.zooms,
                                  "remove_fillers": r.remove_fillers, "keep_sound": r.keep_sound,
-                                 "open_with_best": r.open_with_best}.items()
+                                 "open_with_best": r.open_with_best, "transitions": r.transitions,
+                                 "beat_zooms": r.beat_zooms}.items()
                if v is not None}
+    if r.zooms is False and r.beat_zooms is None:
+        changes["beat_zooms"] = False
     if r.length:
         changes["length" if o.mode == "montage" else "trim_to"] = r.length
     return o.model_copy(update=changes)
@@ -174,7 +213,9 @@ def fit(r: Request, mode: Literal["talking", "montage"]) -> Request:
             r.unsupported.append("moving the best moment of a talking video to the start")
         if r.keep_sound is False:
             r.unsupported.append("music under a talking video")
-        r.open_with_best = r.keep_sound = None
+        if r.beat_zooms:
+            r.unsupported.append("zooms on the beat in a talking video (it has no music)")
+        r.open_with_best = r.keep_sound = r.beat_zooms = None
     return r
 
 
@@ -201,6 +242,10 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append("clips' own sound kept" if r.keep_sound else "music only")
     if r.open_with_best:
         parts.append("strongest shot first")
+    if r.transitions:
+        parts.append(TRANSITION_NAMES[r.transitions])
+    if r.beat_zooms is not None:
+        parts.append("zooms on the beat" if r.beat_zooms else "no zooms on the beat")
     out = [f"From your request: {', '.join(parts)}." if parts else
            "Nothing in your request matched a setting the editor has, so the form's choices were used."]
     if r.unsupported:

@@ -12,6 +12,7 @@ from .ai import Analysis, choose_provider
 from .ai.montage import Song
 from .ai.request import Request, apply, describe, finish, fit
 from .ai.revise import Context, revise, size_for
+from .ai.transitions import choose, dress
 from .ffmpeg import FFmpegError, Stopped
 from .render import render
 from .schema import EditPlan, Media, Options
@@ -138,11 +139,12 @@ def styled(plan: EditPlan, st, frames, mode) -> EditPlan:
     return style.finish(plan, st, frames, mode) if st else plan
 
 
-def finished(plan: EditPlan, r: Request | None, mode) -> EditPlan:
+def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> EditPlan:
     if r is not None:
         plan = finish(plan, r)
-        plan.notes = describe(r, mode) + plan.notes
-    return plan
+        plan.notes = describe(r, o.mode) + plan.notes
+    plan.transitions, plan.beat_zooms = choose(o, o.mode, plan.music is not None)
+    return dress(plan, found)
 
 
 def _run(id: str, plan_first: bool) -> None:
@@ -168,7 +170,7 @@ def _run(id: str, plan_first: bool) -> None:
                 keep(id, folder, o, items, song)
                 stage("Planning the edit", 0.52)
                 plan = provider.create_montage_plan(items, song, o)
-                plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o.mode)
+                plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o, found)
                 validate_plan(plan, found)
                 number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), found
                 timings["plan"] = round(time.perf_counter() - t, 1)
@@ -184,7 +186,8 @@ def _run(id: str, plan_first: bool) -> None:
                 o, request = read(o, provider, stage)
                 keep(id, folder, o, [a], None)
                 stage("Planning the edit", 0.52)
-                plan = finished(styled(provider.create_edit_plan(a, o), st, a.frames, o.mode), request, o.mode)
+                plan = finished(styled(provider.create_edit_plan(a, o), st, a.frames, o.mode), request, o,
+                                {p["source"]: a.media})
                 validate_plan(plan, {p["source"]: a.media})
                 number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), {p["source"]: a.media}
                 timings["plan"] = round(time.perf_counter() - t, 1)

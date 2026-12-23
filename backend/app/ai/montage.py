@@ -77,7 +77,7 @@ def shot_lengths(target: float, pace: str, song: Song | None, fps: int,
         period = float(np.median(np.diff(grid)))
         per = max(1, round(want / period))
         if per > 2:
-            per = 2 * round(per / 2)
+            per = 2 * (per // 2)  # an even number of beats, never longer than asked: 3 becomes 2, not 4
         calm = per * period < 2.5  # long shots are calm enough already: no longer opening or ending
         cuts, i = [0.0], 0
         while cuts[-1] < target - 0.01:

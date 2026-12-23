@@ -13,6 +13,10 @@ Pace = Literal["relaxed", "normal", "fast"]
 Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid"]
 CaptionSize = Literal["small", "medium", "large"]
 CaptionPosition = Literal["bottom", "middle", "top"]
+# How one shot gives way to the next. "cut" is no transition.
+Transition = Literal["cut", "dissolve", "fade_black", "slide", "wipe", "zoom", "whip"]
+# The plan's choice of transitions. "auto" lets the planner choose from the pace and the music.
+TransitionStyle = Literal["auto", "none", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip"]
 
 
 class Strict(BaseModel):
@@ -33,6 +37,8 @@ class Options(Strict):
     prompt: str | None = Field(None, max_length=600)  # what the user asked for, in their own words
     trim_to: int | None = Field(None, ge=5, le=3600)  # talking: make the video at most this long
     open_with_best: bool = False  # montage: start with the strongest shot
+    transitions: TransitionStyle = "auto"
+    beat_zooms: bool | None = None  # quick zoom punches on strong beats; None lets the planner choose
     shot_seconds: float | None = Field(None, ge=0.3, le=15)  # how long a shot lasts, when copied from a reference
     reference: str | None = Field(None, pattern=r"^reference\.[a-z0-9]{2,5}$")  # set by the server, never the page
     reference_name: str | None = Field(None, max_length=200)
@@ -67,6 +73,9 @@ class Clip(Strict):
     volume: float = Field(1.0, ge=0, le=2)  # the clip's own sound
     fade_in: bool = False  # from black
     fade_out: bool = False  # to black
+    transition: Transition = "cut"  # how the previous shot gives way to this one
+    transition_seconds: float = Field(0.5, ge=0.1, le=1.5)
+    punches: list[float] = Field([], max_length=40)  # quick zooms, in seconds from the clip's start
 
 
 class Word(Strict):
@@ -110,5 +119,7 @@ class EditPlan(Strict):
     grade: Grade | None = None
     caption_size: CaptionSize = "medium"
     caption_position: CaptionPosition = "bottom"
+    transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
+    beat_zooms: bool = False
     planned_by: str = "rules"
     notes: list[str] = []
