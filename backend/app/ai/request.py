@@ -10,11 +10,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..schema import Aspect, CaptionPosition, CaptionSize, EditPlan, Look, Options, Pace, TransitionStyle
+from ..schema import Aspect, CaptionPosition, CaptionSize, EditPlan, Look, Options, Pace, Preset, TransitionStyle
+from . import presets
 
 
 class Request(BaseModel):
     """What the user asked for. None means they did not say."""
+    preset: Preset | None = Field(None, description="The kind of video: travel, vlog, birthday (or party), promo "
+                                  "(an ad), highlights (sport or action)")
     length: int | None = Field(None, ge=5, le=600, description="Wanted length of the video in seconds")
     pace: Pace | None = Field(None, description="fast = quick cuts, relaxed = long calm shots")
     aspect: Aspect | None = Field(None, description="9:16 vertical for reels, 16:9 wide for YouTube, 1:1 square")
@@ -62,6 +65,7 @@ NOT_YET = [  # things people ask for that the editor cannot do yet, and how to s
 
 
 TRANSITION_NAMES = {"auto": "transitions chosen for the pace", "none": "straight cuts, no transitions",
+                    "between": "dissolves between files only",
                     "smooth": "smooth dissolves", "dynamic": "lively transitions", "fade_black": "fades through black",
                     "slide": "slide transitions", "zoom": "zoom transitions", "whip": "whip transitions"}
 
@@ -82,7 +86,7 @@ def said(text: str, pattern: str) -> bool:
 
 def rules_request(prompt: str) -> Request:
     t = " " + re.sub(r"\s+", " ", prompt.lower().replace("’", "'")) + " "
-    r = Request(length=seconds(t))
+    r = Request(length=seconds(t), preset=presets.detect(t))
     if said(t, r"\b(fast(?![\s-]*forward)|quick|snappy|energetic|hype|upbeat|rapid|tiktok style)\b"):
         r.pace = "fast"
     elif said(t, r"\b(slow|calm|relaxed|chill|gentle|peaceful|laid[\s-]back|easy[\s-]going)\b") and not said(t, r"slow[\s-]*mo"):
@@ -108,12 +112,13 @@ def rules_request(prompt: str) -> Request:
         r.caption_position = "middle"
     elif said(t, r"(captions?|subtitles?|text) (at|on) the bottom"):
         r.caption_position = "bottom"
-    if said(t, no + r" (any )?(zooms?|zooming)\b(?!\s*(transitions?|punch|on the beat))|don't zoom"):
+    if said(t, no + r" (any )?(zooms?|zooming)\b(?!\s*(transitions?|punch|on the beat))|don't zoom(?!\s*(transitions?|on the beat))"):
         r.zooms = False
     elif said(t, r"\bzoom(?!\s*(transitions?|punch|on the beat|between))"):
         r.zooms = True
     r.transitions = transitions(t)
-    if said(t, r"\bno (beat zooms?|zoom punch(es)?)|without (the )?(beat zooms?|zoom punch(es)?)"):
+    if said(t, r"\b(no|without( the)?|don't( add| want)?) (beat zooms?|zoom punch(es)?|(zoom|punch)\w*( in)? (on|to|with) the "
+               r"(beats?|drops?))"):
         r.beat_zooms = False
     elif said(t, r"\b(zoom|punch)\w*( in)? (on|to|with) the (beats?|drops?)|\bbeat zooms?|\bzoom punch(es)?"):
         r.beat_zooms = True
@@ -185,6 +190,8 @@ def apply(r: Request, o: Options) -> Options:
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
+    if r.preset:
+        changes["preset"] = r.preset
     if r.length:
         changes["length" if o.mode == "montage" else "trim_to"] = r.length
     return o.model_copy(update=changes)
@@ -201,9 +208,18 @@ def finish(plan: EditPlan, r: Request) -> EditPlan:
     return plan
 
 
-def fit(r: Request, mode: Literal["talking", "montage"]) -> Request:
-    """Drop answers that mean nothing for this kind of video, and say so."""
+def fit(r: Request, mode: Literal["talking", "montage"], length: bool = True) -> Request:
+    """Fill in what a named preset chooses, then drop answers that mean nothing for this kind of video, and say so.
+    length=False leaves the preset's length out, for a change to a video that already has one."""
     r = r.model_copy(update={"unsupported": list(r.unsupported)})
+    if r.preset and not presets.fits(r.preset, mode):
+        r.unsupported.append(f"a {presets.PRESETS[r.preset]['title'].lower()} video from one talking video "
+                             "(make a montage of clips and photos instead)")
+        r.preset = None
+    if r.preset:
+        for k, v in presets.choices(r.preset, mode).items():
+            if getattr(r, k) is None and (length or k != "length"):
+                setattr(r, k, v)
     if mode == "montage":
         if r.captions:
             r.unsupported.append("captions in montages")
@@ -221,6 +237,8 @@ def fit(r: Request, mode: Literal["talking", "montage"]) -> Request:
 
 def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
     parts = []
+    if r.preset and r.preset != "none":
+        parts.append(f"a {presets.PRESETS[r.preset]['title'].lower()} video")
     if r.length:
         parts.append(f"{'about' if mode == 'montage' else 'at most'} {r.length} seconds")
     if r.pace:

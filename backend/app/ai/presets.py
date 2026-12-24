@@ -1,0 +1,99 @@
+"""Ready-made kinds of video: travel, vlog, birthday, promo and highlights.
+
+A preset does two things. It fills in the choices a person would otherwise have to know to make (pace,
+transitions, colour, zooms on the beat, length), and it changes what counts as a good moment: a travel video
+wants steady, sharp scenery, a birthday wants faces, highlights want movement. Anything the user chooses in
+the form or writes in a request still wins over the preset.
+"""
+import re
+from dataclasses import dataclass
+
+from ..schema import Preset
+
+
+@dataclass(frozen=True)
+class Taste:
+    """How sampled frames are scored in a montage. The defaults are the plain montage's."""
+    face: float = 0.15  # added when a face is in the picture
+    sharp: float = 0.5
+    shake_from: float = 15  # movement between samples above this counts as shaking
+    shake: float = 0.8  # how much shaking costs
+    action: float = 0.0  # reward for movement below the shaking level: something is happening
+
+
+PLAIN = Taste()
+TASTES: dict[str, Taste] = {
+    "travel": Taste(face=0.0, sharp=0.6, shake=1.0),  # scenery: sharp and steady matter, faces do not
+    "vlog": Taste(face=0.35),
+    "birthday": Taste(face=0.4, shake_from=20),  # people, even when the camera moves a little
+    "promo": Taste(sharp=0.65, shake=1.1),  # clean, sharp product shots
+    "highlights": Taste(face=0.1, shake_from=28, shake=0.5, action=0.3),  # the moments where things happen
+}
+END_STRONG = {"promo", "highlights"}  # the second best shot closes the video
+
+# What each preset chooses, per kind of video. Keys are request settings (see request.Request).
+PRESETS: dict[str, dict] = {
+    "travel": {
+        "title": "Travel", "blurb": "Scenery first: steady, sharp shots, smooth dissolves and vivid colour.",
+        "montage": {"pace": "normal", "transitions": "smooth", "look": "vivid", "beat_zooms": False,
+                    "open_with_best": True, "length": 30},
+    },
+    "vlog": {
+        "title": "Vlog", "blurb": "People talking: quick pace, big captions, the clips' own sound kept.",
+        "talking": {"pace": "fast", "captions": True, "caption_size": "large", "zooms": True,
+                    "remove_fillers": True, "transitions": "between"},
+        "montage": {"pace": "normal", "transitions": "dynamic", "keep_sound": True, "beat_zooms": False,
+                    "length": 45},
+    },
+    "birthday": {
+        "title": "Birthday or party", "blurb": "Faces and smiles first, warm colour, soft dissolves, zooms on the beat.",
+        "montage": {"pace": "normal", "transitions": "smooth", "look": "warm", "beat_zooms": True,
+                    "open_with_best": True, "keep_sound": True, "length": 45},
+    },
+    "promo": {
+        "title": "Promo or ad", "blurb": "Short and punchy: fast cuts, lively transitions, bright colour, best shots first and last.",
+        "montage": {"pace": "fast", "transitions": "dynamic", "look": "bright", "beat_zooms": True,
+                    "open_with_best": True, "keep_sound": False, "length": 15},
+    },
+    "highlights": {
+        "title": "Highlights", "blurb": "Sport or action: the moments with movement, fast cuts, best moments first and last.",
+        "montage": {"pace": "fast", "transitions": "dynamic", "look": "cinematic", "beat_zooms": True,
+                    "open_with_best": True, "length": 30},
+    },
+}
+
+# Request words for each preset, checked in this order.
+WORDS: list[tuple[Preset, str]] = [
+    ("birthday", r"\bbirthday|\bbday\b|\bparty\b|\bcelebrat|\banniversary|\bwedding"),
+    ("promo", r"\bpromo(tion(al)?)?\b|\badvert|\b(an|my|our) ad\b|\bad (video|reel)|\bcommercial\b|\bproduct (video|reel|launch)"),
+    ("highlights", r"\bhighlights?\b|\bbest bits\b|\b(sports?|game|match|action) (video|reel|edit|montage)"),
+    ("travel", r"\btravel|\btrip\b|\bholiday|\bvacation|\bjourney\b|\broad ?trip"),
+    ("vlog", r"\bvlog|\bday in (the|my) life|\bdaily video"),
+]
+
+
+def detect(text: str) -> Preset | None:
+    """The kind of video a request asks for, if it names one."""
+    for name, pattern in WORDS:
+        if re.search(pattern, text):
+            return name
+    return None
+
+
+def fits(preset: str, mode: str) -> bool:
+    return preset == "none" or mode in PRESETS[preset]
+
+
+def choices(preset: str, mode: str) -> dict:
+    """What the preset chooses for this kind of video, or nothing."""
+    return dict(PRESETS.get(preset, {}).get(mode, {}))
+
+
+def taste(preset: str) -> Taste:
+    return TASTES.get(preset, PLAIN)
+
+
+def listing() -> list[dict]:
+    """For the page: every preset, and what it chooses for each kind of video."""
+    return [{"name": k, "title": v["title"], "blurb": v["blurb"],
+             **{m: v[m] for m in ("talking", "montage") if m in v}} for k, v in PRESETS.items()]

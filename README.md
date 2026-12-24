@@ -2,11 +2,25 @@
 
 Two ways to edit, both automatic:
 
-- **Talking video:** give it a video of someone talking. It cuts the pauses, keeps the speaker in frame, adds zooms and captions.
+- **Talking video:** give it a video of someone talking, or several to join in order. It cuts the pauses, keeps the
+  speaker in frame, adds zooms and captions, and dissolves where one recording gives way to the next.
 - **Montage:** give it videos and photos from a trip or an event, and a song if you like. It picks the best moments, leaves
   out dark, blurry and shaky footage, and cuts the shots on the beat of the song. It adds transitions between shots
   (smooth dissolves for calm edits; a lively mix of cuts, zooms, whips and slides for fast ones) and quick zooms on
   strong beats. Transitions are centred on the cuts, so the beat timing never shifts.
+
+Pick what kind of video it is, and the editor makes the choices for you:
+
+| Kind | What it does |
+| --- | --- |
+| Travel | Prefers steady, sharp scenery; smooth dissolves, vivid colour, best shot first |
+| Vlog | Talking: fast pace, large captions, dissolves between recordings. Montage: the clips' own sound, a lively mix |
+| Birthday or party | Prefers faces; warm colour, soft dissolves, zooms on the beat, the clips' sound kept |
+| Promo or ad | 15 seconds, fast cuts, lively transitions, bright colour, music only, strongest shots first and last |
+| Highlights | Prefers moments with movement; fast cuts, cinematic colour, strongest shots first and last |
+
+The form fills in its choices, and you can still change any of them. Writing "a promo for my cafe" or "birthday party
+montage" picks the kind too, and "make it a travel video" changes a finished one.
 
 For either one you can also describe what you want in your own words, such as "30 seconds, cinematic, start with the
 best shot" or "under a minute, fast, big captions at the top". The editor understands length, pace, shape, colour
@@ -67,6 +81,7 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | Learn the style of a reference video | `backend/app/style.py` |
 | Turn speech into timed words | `backend/app/speech.py` |
 | Transitions between shots and zooms on the beat | `backend/app/ai/transitions.py` |
+| Kinds of video (travel, vlog, birthday, promo, highlights) and how each judges a good moment | `backend/app/ai/presets.py` |
 | Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py`. Change requests: `ai/revise.py` | `backend/app/ai/` |
 | Keep the analysis of a project's files, for later changes | `backend/app/saved.py` |
 | How long projects are kept, deleting originals, space used | `backend/app/privacy.py` |
@@ -109,7 +124,11 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   greetings and sign-offs are cut. A small model sometimes misjudges, so check what was cut: you can tick it back.
 - Change requests understand parts by place ("the intro", "the ending", "shot 3", "the last shot", "the part at 0:12"),
   by words said in a talking video, and by file name. They can't pick a shot by what is in it ("the beach shot") yet.
-- Talking videos can't be reordered by request, and a part can't be made longer than what was said.
+- Talking videos can't be reordered by request, and a part can't be made longer than what was said. When several
+  recordings are joined, a whole recording can be moved ("put interview.mp4 first").
+- The kinds of video judge moments by faces, steadiness and movement, not by what is in them: "highlights" finds where
+  something moves, not where a goal is scored. Travel, birthday, promo and highlights need a montage; a single talking
+  video can only be a vlog.
 - Swapping a shot, finding the strongest shot and changing the pace or a montage's length need the analysis kept with
   each project since phase 5. For older projects, make the video again.
 - Changing the pace, or a montage's length, plans the edit again, so shots chosen by hand are chosen afresh (the colour,

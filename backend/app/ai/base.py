@@ -26,6 +26,9 @@ class AIProvider(Protocol):
     # Phase 2: several videos and photos, with an optional song.
     def create_montage_plan(self, items: list[Analysis], song, options: Options) -> EditPlan: ...
 
+    # Several talking videos, each cut for pauses, joined in order. names are what the user called the files.
+    def create_talks_plan(self, items: list[Analysis], options: Options, names: list[str] | None = None) -> EditPlan: ...
+
     # Phase 3: a request in plain words, read into settings.
     def read_request(self, prompt: str): ...
 

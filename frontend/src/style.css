@@ -111,6 +111,10 @@ em { font-style: normal; padding: 2px 0; }
 .ask textarea:focus { border-color: var(--accent); outline: none; }
 .examples { display: flex; flex-wrap: wrap; gap: 6px; }
 .examples button { font-size: 13px; padding: 3px 10px; border-radius: 999px; color: var(--quiet); }
+.presets { display: grid; gap: 8px; margin: 4px 0 14px; }
+.presets .examples button { font-size: 14px; padding: 5px 14px; }
+.presets .examples button[aria-pressed="true"] { color: var(--on-accent); border-color: var(--accent); background: var(--accent); font-weight: 600; }
+.presets small { color: var(--quiet); }
 .ask small { font-size: 13px; }
 .inline { display: flex; gap: 6px; align-items: center; }
 .bar select { padding: 5px 8px; }
@@ -152,3 +156,4 @@ nav .foot button[aria-current=true] { color: var(--ink); }
 .danger { justify-self: start; border-color: var(--bad); color: var(--bad); }
 .closed { display: grid; place-content: center; gap: 8px; min-height: 100vh; text-align: center; }
 .closed h1 { font-size: 22px; }
+.file-head { list-style: none; font-weight: 600; margin: 10px 0 4px; color: var(--quiet); }

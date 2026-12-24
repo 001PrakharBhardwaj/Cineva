@@ -10,12 +10,22 @@ export type Options = {
   keep_sound: boolean
   prompt: string | null
   transitions?: TransitionStyle
+  beat_zooms?: boolean | null
+  open_with_best?: boolean
+  preset?: Preset
+  look?: Look | null
+  caption_size?: 'small' | 'medium' | 'large' | null
   reference_name?: string | null
 }
+export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights'
+/** What a preset chooses for one kind of video. */
+export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
+  'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers'>>
+export type PresetInfo = { name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices }
 export type Transition = 'cut' | 'dissolve' | 'fade_black' | 'slide' | 'wipe' | 'zoom' | 'whip'
-export type TransitionStyle = 'auto' | 'none' | 'smooth' | 'dynamic' | 'fade_black' | 'slide' | 'zoom' | 'whip'
+export type TransitionStyle = 'auto' | 'none' | 'between' | 'smooth' | 'dynamic' | 'fade_black' | 'slide' | 'zoom' | 'whip'
 export const TRANSITIONS: [TransitionStyle, string][] = [['none', 'Straight cuts'], ['smooth', 'Smooth dissolves'],
-  ['dynamic', 'Lively mix'], ['fade_black', 'Fade through black'], ['slide', 'Slides'], ['zoom', 'Zooms'], ['whip', 'Whips']]
+  ['dynamic', 'Lively mix'], ['between', 'Dissolves between files only'], ['fade_black', 'Fade through black'], ['slide', 'Slides'], ['zoom', 'Zooms'], ['whip', 'Whips']]
 export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid'
 export const LOOKS: [Look, string][] = [['none', 'As filmed'], ['warm', 'Warm'], ['cool', 'Cool'], ['cinematic', 'Cinematic'],
   ['bright', 'Bright'], ['moody', 'Dark and moody'], ['black_and_white', 'Black and white'], ['vivid', 'Vivid']]
@@ -24,6 +34,7 @@ export type Project = {
   id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
   progress: number; error: string | null; rendered: number | null; footage: number | null
   source: string; files: ProjectFile[] | null; reply: Reply | null; originals_deleted: number
+  options?: Partial<Options>
 }
 export type Shape = 'same' | '9:16' | '16:9' | '1:1'
 export type Quality = 'standard' | 'best' | 'small'
@@ -75,9 +86,12 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   system: () => call<System>('/system'),
   projects: () => call<Project[]>('/projects'),
-  create(file: File, options: Options, reference?: File) {
+  presets: () => call<PresetInfo[]>('/presets'),
+  /** One talking video, or several joined in this order. */
+  create(files: File[], options: Options, reference?: File) {
     const body = new FormData()
-    body.append('file', file)
+    if (files.length === 1) body.append('file', files[0])
+    else for (const f of files) body.append('files', f)
     if (reference) body.append('reference', reference)
     body.append('options', JSON.stringify(options))
     return call<Project>('/projects', { method: 'POST', body })

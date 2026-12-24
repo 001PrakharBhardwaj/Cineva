@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   api, LOOKS, TRANSITIONS, size, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
   type Shape, type TransitionStyle,
@@ -87,7 +87,8 @@ export function Editor({ project, refresh, close }: Props) {
   const askBox = useRef<HTMLInputElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const { id, status, rendered } = project
-  const montage = !!project.files
+  const montage = project.options?.mode ? project.options.mode === 'montage' : !!project.files
+  const several = !!project.files  // a montage, or talking videos joined together
   const hasMusic = !!project.files?.some((f) => f.kind === 'music')
   const names = Object.fromEntries((project.files ?? []).map((f) => [f.file, f.name]))
 
@@ -197,7 +198,7 @@ export function Editor({ project, refresh, close }: Props) {
     setPlan({ ...plan!, captions: plan!.captions.map((x) => (x.id === c.id ? next : x)) })
   const kept = plan?.clips.filter((c) => c.enabled).reduce((n, c) => n + c.end - c.start, 0) ?? 0
   const sourceUrl = (file: string) =>
-    montage ? `/api/projects/${id}/files/${encodeURIComponent(file)}` : `/api/projects/${id}/source.video`
+    several ? `/api/projects/${id}/files/${encodeURIComponent(file)}` : `/api/projects/${id}/source.video`
   const isPhoto = (c: Clip) => project.files?.find((f) => f.file === c.source)?.kind === 'photo'
 
   function music(on: boolean) {
@@ -220,11 +221,11 @@ export function Editor({ project, refresh, close }: Props) {
             <div className="toggle">
               <button aria-pressed={!original} onClick={() => setOriginal(null)}>Edited</button>
               <button aria-pressed={!!original} onClick={() => setOriginal({ file: original?.file ?? project.source, t: 0 })}>
-                {montage ? 'Your file' : 'Original'}
+                {several ? 'Your file' : 'Original'}
               </button>
             </div>
-            {original && montage && <p className="which">{names[original.file]}</p>}
-            {original && montage && /\.jpg$/.test(original.file) ? (
+            {original && several && <p className="which">{names[original.file]}</p>}
+            {original && several && /\.jpg$/.test(original.file) ? (
               <img className="still" src={sourceUrl(original.file)} alt={names[original.file]} />
             ) : (
               <video
@@ -391,13 +392,16 @@ export function Editor({ project, refresh, close }: Props) {
               <>
                 <p className="hint">Untick a part to cut it. Tick a cut part to bring it back. Click a caption to fix its words.</p>
                 <ol>
-                  {plan.clips.map((c) => {
-                    const captions = plan.captions.filter((x) => middle(x) >= c.start && middle(x) < c.end)
+                  {plan.clips.map((c, i) => {
+                    const head = several && (i === 0 || plan.clips[i - 1].source !== c.source)
+                    const captions = plan.captions.filter((x) => x.source === c.source && middle(x) >= c.start && middle(x) < c.end)
                     const what = c.kind === 'silence' ? 'Pause' : c.kind === 'filler' ? 'Filler word' : 'No speech'
                     return (
-                      <li key={c.id} className={c.enabled ? '' : 'cut'}>
+                      <Fragment key={c.id}>
+                      {head && <li className="file-head">{names[c.source] ?? c.source}</li>}
+                      <li className={c.enabled ? '' : 'cut'}>
                         <input type="checkbox" checked={c.enabled} aria-label={`Keep ${time(c.start)} to ${time(c.end)}`} onChange={(e) => setClip(c, e.target.checked)} />
-                        <button className="time" title="Play this part of the original" onClick={() => playFrom(project.source, c.start)}>{time(c.start)}</button>
+                        <button className="time" title="Play this part of the original" onClick={() => playFrom(c.source, c.start)}>{time(c.start)}</button>
                         <div>
                           {captions.length === 0 && <em>{what}, {(c.end - c.start).toFixed(1)}s</em>}
                           {captions.map((x) => (
@@ -413,6 +417,7 @@ export function Editor({ project, refresh, close }: Props) {
                           ))}
                         </div>
                       </li>
+                      </Fragment>
                     )
                   })}
                 </ol>

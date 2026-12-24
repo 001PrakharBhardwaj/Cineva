@@ -176,10 +176,10 @@ def importance_by_rules(sentence_text: str) -> int:
     return 1 if SMALL_TALK.search(sentence_text) else 3
 
 
-def shorten(plan: EditPlan, scored: list[tuple[float, float, int]], target: float, can_judge: bool) -> None:
+def shorten(plan: EditPlan, scored: list[tuple[str, float, float, int]], target: float, can_judge: bool) -> None:
     """Cut the least important spoken parts until the video fits in target seconds.
 
-    scored holds (start, end, importance) for every sentence, in source seconds.
+    scored holds (source, start, end, importance) for every sentence, in source seconds.
     """
     on = lambda: [c for c in plan.clips if c.enabled]
     kept = sum(c.end - c.start for c in on())
@@ -187,7 +187,7 @@ def shorten(plan: EditPlan, scored: list[tuple[float, float, int]], target: floa
         return
 
     def value(c: Clip) -> int:
-        inside = [v for s, e, v in scored if c.start <= (s + e) / 2 < c.end]
+        inside = [v for src, s, e, v in scored if src == c.source and c.start <= (s + e) / 2 < c.end]
         return max(inside) if inside else 3
 
     dropped = 0
@@ -211,10 +211,56 @@ def shorten(plan: EditPlan, scored: list[tuple[float, float, int]], target: floa
                              "matter least and cut more."))
 
 
+def spans(captions: list[Caption]) -> list[tuple[str, float, float, list[Caption]]]:
+    """Every sentence: (source, start, end, its captions)."""
+    from .ollama import sentences
+    return [(s[0].source, s[0].words[0].start, s[-1].words[-1].end, s) for s in sentences(captions)]
+
+
+def join(plans: list[EditPlan], names: list[str] | None = None) -> EditPlan:
+    """Several talking videos, one after another, as one plan. The first file sets the size."""
+    if len(plans) == 1:
+        return plans[0]
+    first = plans[0]
+    clips = [c for p in plans for c in p.clips]
+    captions = [cap for p in plans for cap in p.captions]
+    for i, c in enumerate(clips):
+        c.id = f"c{i + 1}"
+    for i, cap in enumerate(captions):
+        cap.id = f"t{i + 1}"
+    notes = []
+    for n, p in enumerate(plans):
+        for note in p.notes:
+            # Say which file a remark is about, unless it is true of every file.
+            if all(note in q.notes for q in plans):
+                if note not in notes:
+                    notes.append(note)
+            else:
+                notes.append(f"{names[n] if names else f'File {n + 1}'}: {note}")
+    return EditPlan(width=first.width, height=first.height, fps=max(p.fps for p in plans),
+                    show_captions=first.show_captions, clips=clips, captions=captions, notes=notes)
+
+
 class RulesProvider:
     name = "rules"
 
     def create_edit_plan(self, a: Analysis, o: Options) -> EditPlan:
+        return self.create_talks_plan([a], o)
+
+    def create_talks_plan(self, items: list[Analysis], o: Options, names: list[str] | None = None) -> EditPlan:
+        """One or more talking videos, each cut for pauses and joined in order, then judged as one video."""
+        plan = join([self.cut_talk(a, o) for a in items], names)
+        return self.judge(plan, o)
+
+    def judge(self, plan: EditPlan, o: Options) -> EditPlan:
+        """Shorten to the asked length. Without a local model only greetings and sign-offs can be judged."""
+        if o.trim_to:
+            from .ollama import say
+            shorten(plan, [(src, s, e, importance_by_rules(say(caps))) for src, s, e, caps in spans(plan.captions)],
+                    o.trim_to, can_judge=False)
+        return plan
+
+    def cut_talk(self, a: Analysis, o: Options) -> EditPlan:
         w, h = output_size(a, o.aspect)
         # A reference that cuts often makes the framing change often too.
         longest = float(np.clip(o.shot_seconds * 1.5, 2.5, MAX_SHOT)) if o.shot_seconds else MAX_SHOT
@@ -227,15 +273,9 @@ class RulesProvider:
                 close = not close
             clips.append(Clip(id=f"c{i + 1}", source=a.source, start=round(s, 3), end=round(e, 3), kind=k,
                               enabled=k == "keep", zoom=Zoom(start=level, end=level), focus_x=x, focus_y=y))
-        plan = EditPlan(width=w, height=h, fps=max(24, min(30, round(a.media.fps))), show_captions=o.captions,
+        return EditPlan(width=w, height=h, fps=max(24, min(30, round(a.media.fps))), show_captions=o.captions,
                         clips=clips, captions=group_captions(snap_words(a.words, parts, o.remove_fillers),
                                                              a.source, w > h), notes=notes(a))
-        if o.trim_to:
-            from .ollama import say, sentences
-            scored = [(s[0].words[0].start, s[-1].words[-1].end, importance_by_rules(say(s)))
-                      for s in sentences(plan.captions)]
-            shorten(plan, scored, o.trim_to, can_judge=False)
-        return plan
 
     def create_montage_plan(self, items: list[Analysis], song, o: Options) -> EditPlan:
         from .montage import plan_montage

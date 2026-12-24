@@ -117,6 +117,19 @@ def analyse_montage(folder: Path, files: list[dict], stage=lambda name, f: None)
         shutil.rmtree(work, ignore_errors=True)
 
 
+def analyse_talks(folder: Path, files: list[dict], o: Options, stage) -> list[Analysis]:
+    """Look at and listen to every talking video, one after another."""
+    items = []
+    for n, f in enumerate(files):
+        def part(name: str, x: float, n=n):
+            stage(f"{name} (file {n + 1} of {len(files)})", 0.5 * (n + x / 0.5) / len(files))
+        try:
+            items.append(analyse(folder / f["file"], o, part))
+        except media.MediaError as e:
+            raise media.MediaError(f"{f['name']}: {e}") from e
+    return items
+
+
 def read(o: Options, provider, stage) -> tuple[Options, Request | None]:
     """Turn the user's request, if any, into settings. The form's choices are used for anything it does not say."""
     if not o.prompt or not o.prompt.strip():
@@ -140,10 +153,15 @@ def styled(plan: EditPlan, st, frames, mode) -> EditPlan:
 
 
 def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> EditPlan:
+    # The form's (or a preset's) colour and caption size, unless a reference set them; a request wins over both.
+    if o.look and plan.grade is None:
+        plan.look = o.look
+    if o.caption_size and o.mode == "talking" and not o.reference:
+        plan.caption_size = o.caption_size
     if r is not None:
         plan = finish(plan, r)
         plan.notes = describe(r, o.mode) + plan.notes
-    plan.transitions, plan.beat_zooms = choose(o, o.mode, plan.music is not None)
+    plan.transitions, plan.beat_zooms = choose(o, o.mode, plan.music is not None, len({c.source for c in plan.clips}))
     return dress(plan, found)
 
 
@@ -157,7 +175,25 @@ def _run(id: str, plan_first: bool) -> None:
     folder, t, timings = config.PROJECTS / id, time.perf_counter(), p["timings"] or {}
     try:
         with job(id):
-            if plan_first and p["files"]:
+            if plan_first and p["files"] and p["options"].get("mode") == "talking":
+                o = Options.model_validate(p["options"])
+                items = analyse_talks(folder, p["files"], o, stage)
+                found = {a.source: a.media for a in items}
+                db.update(id, media=json.dumps({k: v.model_dump() for k, v in found.items()}))
+                timings["analyse"] = round(time.perf_counter() - t, 1)
+                t = time.perf_counter()
+                provider = choose_provider()
+                o, st = study(folder, o, stage)
+                o, request = read(o, provider, stage)
+                keep(id, folder, o, items, None)
+                stage("Planning the edit", 0.52)
+                plan = provider.create_talks_plan(items, o, [f["name"] for f in p["files"]])
+                plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o, found)
+                validate_plan(plan, found)
+                number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), found
+                timings["plan"] = round(time.perf_counter() - t, 1)
+                t = time.perf_counter()
+            elif plan_first and p["files"]:
                 o = Options.model_validate(p["options"])
                 items, song = analyse_montage(folder, p["files"], stage)
                 found = {a.source: a.media for a in items} | ({song.source: song.media} if song else {})
@@ -248,7 +284,7 @@ def context(p: dict, plan: EditPlan, provider) -> Context:
     def replan(changed: Options) -> EditPlan:
         if o.mode == "montage":
             return provider.create_montage_plan(items, song, changed)
-        return provider.create_edit_plan(items[0], changed)
+        return provider.create_talks_plan(items, changed, [names.get(a.source, a.source) for a in items])
 
     return Context(mode=o.mode, media=media_of(p), options=o, names=names, items=items, song=song,
                    first_music=music or plan.music, judge=getattr(provider, "importance", None),

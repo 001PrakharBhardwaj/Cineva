@@ -11,6 +11,7 @@ import numpy as np
 from ..media import FrameInfo
 from ..schema import Clip, EditPlan, Media, Music, Options, Zoom
 from .base import Analysis
+from .presets import END_STRONG, PLAIN, Taste, taste as taste_of
 
 SHOT = {"relaxed": 3.2, "normal": 2.2, "fast": 1.3}  # seconds a shot lasts with no music
 EDGE = 0.4  # never use the very start or end of a recording: the camera is still being steadied
@@ -28,8 +29,9 @@ class Song:
     beats: list[float]
 
 
-def frame_scores(frames: list[FrameInfo], sharp_range: tuple[float, float]) -> np.ndarray:
-    """0 to 1 for each sampled frame. Sharp, well lit, steady pictures score high; faces help."""
+def frame_scores(frames: list[FrameInfo], sharp_range: tuple[float, float], taste: Taste = PLAIN) -> np.ndarray:
+    """0 to 1 for each sampled frame. Sharp, well lit, steady pictures score high; faces help.
+    A preset's taste changes the weights: faces for a party, movement for highlights."""
     if not frames:
         return np.zeros(0)
     lo, hi = sharp_range
@@ -37,10 +39,13 @@ def frame_scores(frames: list[FrameInfo], sharp_range: tuple[float, float]) -> n
     b = np.array([f.brightness for f in frames])
     light = np.clip(1 - np.abs(b - 125) / 110, 0, 1)
     # A walking camera changes the picture by about 10 to 20 between samples; a shaking one by far more.
-    shake = np.clip((np.array([f.motion for f in frames]) - 15) / 25, 0, 1)
+    motion = np.array([f.motion for f in frames])
+    shake = np.clip((motion - taste.shake_from) / 25, 0, 1)
+    action = np.clip((motion - 4) / max(taste.shake_from - 4, 1), 0, 1) * (1 - shake)
     dark = np.clip((55 - b) / 30, 0, 1)
-    face = np.array([0.15 if f.face else 0 for f in frames])
-    score = 0.5 * sharp + 0.35 * light + face - 0.8 * shake - 0.5 * dark
+    face = np.array([taste.face if f.face else 0 for f in frames])
+    score = (taste.sharp * sharp + 0.35 * light + face + taste.action * action - taste.shake * shake
+             - 0.5 * dark)
     score[(b < 20) | (b > 240)] -= 1  # too dark or blown out to show
     return score
 
@@ -142,9 +147,10 @@ def usable_range(a: Analysis) -> tuple[float, float]:
     return (lo, hi) if hi - lo >= MIN_SHOT else (0.0, a.media.duration)
 
 
-def best_window(a: Analysis, length: float, taken: list[tuple[float, float]], score_range):
+def best_window(a: Analysis, length: float, taken: list[tuple[float, float]], score_range, taste: Taste = PLAIN):
     """The best stretch of one video of this length that overlaps none of the taken ones, or None."""
-    times, scores, cuts = np.array([f.time for f in a.frames]), frame_scores(a.frames, score_range), np.array(a.scenes)
+    times, scores, cuts = (np.array([f.time for f in a.frames]), frame_scores(a.frames, score_range, taste),
+                           np.array(a.scenes))
     lo, hi = usable_range(a)
     if hi - lo < length - 1e-6:
         lo, hi = 0.0, a.media.duration
@@ -159,10 +165,10 @@ def best_window(a: Analysis, length: float, taken: list[tuple[float, float]], sc
     return best
 
 
-def pick_windows(a: Analysis, lengths: list[float], score_range) -> list[tuple[float, float, float]]:
+def pick_windows(a: Analysis, lengths: list[float], score_range, taste: Taste = PLAIN) -> list[tuple[float, float, float]]:
     """The best stretch of the video for each shot, in the video's own order, never overlapping."""
     times = np.array([f.time for f in a.frames])
-    scores = frame_scores(a.frames, score_range)
+    scores = frame_scores(a.frames, score_range, taste)
     lo, hi = usable_range(a)
     cuts = np.array(a.scenes)
     k, out, taken = len(lengths), [], []
@@ -197,8 +203,8 @@ def focus_in(frames: list[FrameInfo], s: float, e: float) -> tuple[float, float]
 def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPlan:
     if not items:
         raise ValueError("Add at least one video or photo")
-    score_range = sharp_range(items)
-    quality = {a.source: float(np.percentile(frame_scores(a.frames, score_range), 75)) if a.frames else 0.0
+    score_range, taste = sharp_range(items), taste_of(o.preset)
+    quality = {a.source: float(np.percentile(frame_scores(a.frames, score_range, taste), 75)) if a.frames else 0.0
                for a in items}
     # Photos are chosen on purpose, and a clear sky has no fine detail, so only an unusable photo is left out.
     unusable = lambda a: (a.media.kind == "photo" and bool(a.frames) and not 20 <= a.frames[0].brightness <= 240)
@@ -229,7 +235,7 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
                               focus_x=x, focus_y=y, volume=0))
             value.append(quality[a.source])
             continue
-        for s, e, v in pick_windows(a, [m / fps for m in mine], score_range):
+        for s, e, v in pick_windows(a, [m / fps for m in mine], score_range, taste):
             value.append(v)
             x, y = focus_in(a.frames, s, e)
             zoom = Zoom(start=1.0, end=PUSH) if o.zooms and len(clips) % 2 == 0 else Zoom()
@@ -239,8 +245,17 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
         raise ValueError("None of these files had anything usable in them")
     if o.open_with_best and len(clips) > 1:
         # Every shot lasts whole beats, so moving one keeps the cuts on the beat.
-        clips.insert(0, clips.pop(int(np.argmax(value))))
+        best = int(np.argmax(value))
+        clips.insert(0, clips.pop(best))
+        value.insert(0, value.pop(best))
         notes.append("The strongest shot was moved to the start.")
+        if o.preset in END_STRONG and len(clips) > 2:
+            # Promos and highlights close on a high point too: the next strongest shot goes last.
+            second = 1 + int(np.argmax(value[1:-1])) if len(clips) > 3 else None
+            if second is not None and value[second] > value[-1]:
+                clips.append(clips.pop(second))
+                value.append(value.pop(second))
+                notes.append("The next strongest shot was moved to the end.")
     clips[0].fade_in = clips[-1].fade_out = True
 
     music = None

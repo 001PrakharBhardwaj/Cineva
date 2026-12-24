@@ -16,7 +16,10 @@ CaptionPosition = Literal["bottom", "middle", "top"]
 # How one shot gives way to the next. "cut" is no transition.
 Transition = Literal["cut", "dissolve", "fade_black", "slide", "wipe", "zoom", "whip"]
 # The plan's choice of transitions. "auto" lets the planner choose from the pace and the music.
-TransitionStyle = Literal["auto", "none", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip"]
+# "between" keeps cuts inside each file and dissolves where one file gives way to the next.
+TransitionStyle = Literal["auto", "none", "between", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip"]
+# Ready-made kinds of video. A preset fills the form's choices and changes which moments are judged best.
+Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights"]
 
 
 class Strict(BaseModel):
@@ -26,6 +29,7 @@ class Strict(BaseModel):
 
 class Options(Strict):
     mode: Literal["talking", "montage"] = "talking"
+    preset: Preset = "none"
     aspect: Aspect = "9:16"
     captions: bool = True
     zooms: bool = True
@@ -39,6 +43,8 @@ class Options(Strict):
     open_with_best: bool = False  # montage: start with the strongest shot
     transitions: TransitionStyle = "auto"
     beat_zooms: bool | None = None  # quick zoom punches on strong beats; None lets the planner choose
+    look: Look | None = None  # colour look chosen in the form or by a preset; a request or reference wins
+    caption_size: CaptionSize | None = None
     shot_seconds: float | None = Field(None, ge=0.3, le=15)  # how long a shot lasts, when copied from a reference
     reference: str | None = Field(None, pattern=r"^reference\.[a-z0-9]{2,5}$")  # set by the server, never the page
     reference_name: str | None = Field(None, max_length=200)

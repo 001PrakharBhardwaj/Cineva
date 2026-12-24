@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db, ffmpeg, media, pipeline, privacy
+from .ai import presets
 from .ai.ollama import OllamaProvider
 from .ai.transitions import dress
 from .schema import EditPlan, Options
@@ -28,6 +29,7 @@ VIDEO_TYPES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 PHOTO_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 MUSIC_TYPES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
 MAX_FILES = 60
+MAX_TALKS = 20  # each talking video is listened to in full, so fewer are allowed
 
 
 log = logging.getLogger(__name__)
@@ -73,6 +75,12 @@ def find(id: str) -> dict:
 def changeable(p: dict) -> None:
     if p["originals_deleted"]:
         raise HTTPException(409, "The original files of this video were deleted, so it can't be changed any more")
+
+
+@app.get("/api/presets")
+def list_presets():
+    """Ready-made kinds of video, and the choices each one makes."""
+    return presets.listing()
 
 
 @app.get("/api/system")
@@ -159,11 +167,16 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
     if reference is not None and ext_of(reference) not in VIDEO_TYPES:
         raise HTTPException(415, f"The style reference must be a video ({', '.join(sorted(VIDEO_TYPES))})")
     if opts.mode == "talking":
-        if file is None:
+        # One video, or several that are joined in the order sent.
+        uploads = [f for f in ([file] if file else []) + (files or []) if f.filename]
+        if not uploads:
             raise HTTPException(422, "Choose a video")
-        if ext_of(file) not in VIDEO_TYPES:
-            raise HTTPException(415, f"Please choose a video file ({', '.join(sorted(VIDEO_TYPES))})")
-        uploads = [file]
+        if len(uploads) > MAX_TALKS:
+            raise HTTPException(422, f"Choose at most {MAX_TALKS} talking videos")
+        wrong = [f.filename for f in uploads if ext_of(f) not in VIDEO_TYPES]
+        if wrong:
+            raise HTTPException(415, f"{Path(wrong[0]).name} is not a video. Please choose video files "
+                                     f"({', '.join(sorted(VIDEO_TYPES))})")
     else:
         uploads = [f for f in (files or []) + ([file] if file else []) if f.filename]
         if not uploads:
@@ -182,9 +195,16 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
     folder = config.PROJECTS / id
     folder.mkdir()
     try:
-        if opts.mode == "talking":
-            name, source, listed = Path(file.filename or "video").name, "source" + ext_of(file), None
-            save(file, folder / source)
+        if opts.mode == "talking" and len(uploads) == 1:
+            one = uploads[0]
+            name, source, listed = Path(one.filename or "video").name, "source" + ext_of(one), None
+            save(one, folder / source)
+        elif opts.mode == "talking":
+            listed = []
+            for i, f in enumerate(uploads, 1):
+                save(f, folder / f"{i:02}{ext_of(f)}")
+                listed.append({"file": f"{i:02}{ext_of(f)}", "name": Path(f.filename).name, "kind": "video"})
+            name, source = f"{Path(listed[0]['name']).stem} + {len(uploads) - 1} more", listed[0]["file"]
         else:
             listed = []
             for i, f in enumerate(uploads, 1):

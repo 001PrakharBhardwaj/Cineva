@@ -18,12 +18,14 @@ DYNAMIC = ["zoom", "whip", "slide"]  # taken in turn at the bigger moments of a 
 PUNCH_SECONDS = 0.3  # a beat zoom lasts this long, so none starts this close to a cut
 
 
-def choose(o: Options, mode: str, music: bool) -> tuple[str, bool]:
+def choose(o: Options, mode: str, music: bool, files: int = 1) -> tuple[str, bool]:
     """The style and beat zooms the planner uses when the user left them to it."""
     style = o.transitions
     if style == "auto":
         if mode == "talking":
-            style = "none"  # cuts inside speech are expected; anything softer looks like a mistake
+            # Cuts inside speech are expected; anything softer looks like a mistake. Where one recording
+            # gives way to the next, a dissolve says "new scene".
+            style = "between" if files > 1 else "none"
         else:
             style = "smooth" if o.pace == "relaxed" or (o.shot_seconds or 0) >= 2.5 else "dynamic"
     zooms = o.beat_zooms if o.beat_zooms is not None else (mode == "montage" and music and o.pace != "relaxed"
@@ -36,6 +38,8 @@ def kind_for(style: str, i: int, prev: Clip, c: Clip, photos: set[str], shortest
         return "cut"
     if style == "smooth":
         return "dissolve"
+    if style == "between":
+        return "dissolve" if prev.source != c.source else "cut"
     if style in LENGTH:
         return style
     # dynamic: mostly cuts, which keep the energy; a moving transition every fourth cut; soft between

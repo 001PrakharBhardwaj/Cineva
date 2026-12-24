@@ -21,6 +21,7 @@ from .base import Analysis
 from .request import NUMBERS, Request, fit, rules_request, said
 from .rules import LEEWAY, PUNCH, importance_by_rules, shorten
 from .transitions import dress
+from . import presets
 
 log = logging.getLogger(__name__)
 
@@ -200,13 +201,13 @@ def read_settings(c: str, rev: Revision) -> bool:
 
     if said(c, r"\btransitions?\b|\bdissolves?\b|\bcross[\s-]?fad|\bbeat zooms?|\bzoom punch|\bon the beats?\b|"
                r"\bdips? to black"):
-        r = rules_request(c)
+        r = plain_request(c)
         if r.transitions is None and r.beat_zooms is None:
             rev.unread.append(c)
         take(r)
         return True
     if said(c, r"\b(captions?|subtitles?|subs)\b"):
-        r = rules_request(c)
+        r = plain_request(c)
         if said(c, r"\b(bigger|larger|increase|grow|enlarge)\b"):
             rev.caption_step, r.caption_size = 1, None
         elif said(c, r"\b(smaller|tinier|decrease|shrink|reduce)\b"):
@@ -224,7 +225,7 @@ def read_settings(c: str, rev: Revision) -> bool:
         take(r)
         return True
     if said(c, r"\b(music|song|track|soundtrack)\b"):
-        r = rules_request(c)
+        r = plain_request(c)
         if said(c, r"\b(no|remove|drop|without|turn off|mute|lose|delete|cut|take out|get rid of|switch off)\b"):
             rev.music = "off"
         elif said(c, r"\b(louder|up|higher|increase|more|boost)\b"):
@@ -239,7 +240,7 @@ def read_settings(c: str, rev: Revision) -> bool:
         return True
     if said(c, r"\b(original|own|natural|ambient|background) (sound|audio|noise)\b|\b(voice|voices|speech|talking|"
                r"audio|sound|volume)\b"):
-        r = rules_request(c)
+        r = plain_request(c)
         if said(c, r"\b(louder|up|higher|increase|boost|more)\b"):
             rev.sound = "louder"
         elif said(c, r"\b(quieter|softer|lower|down|decrease|less|reduce)\b"):
@@ -295,8 +296,29 @@ def read_moves(c: str, rev: Revision, names) -> bool:
     return False
 
 
+def plain_request(c: str) -> Request:
+    """A clause read as settings. A kind of video is only taken when asked for in so many words (see wants_preset):
+    "cut the party scene" names a part, it does not ask for a party video."""
+    r = rules_request(c)
+    r.preset = None
+    return r
+
+
+PRESET_ASK = (r"\b(make|turn|change|edit|redo|remake|re-make|style|do)\b.{0,20}\b(it|this|the video|the edit|everything)\b"
+              r"|\b(more |look |feel )?like an? |\binto an? |\b(style|vibe|feel|version|mode)\b")
+
+
+def wants_preset(c: str):
+    """The kind of video a clause asks to change to, such as "make it a travel video"."""
+    return presets.detect(c) if said(c, PRESET_ASK) else None
+
+
 def read_clause(c: str, rev: Revision, names: dict[str, str]) -> None:
-    if rules_request(c).open_with_best:  # "start with the best shot" is a setting, not a part
+    preset = wants_preset(c)
+    if preset:
+        rev.settings.preset = preset
+        return
+    if plain_request(c).open_with_best:  # "start with the best shot" is a setting, not a part
         rev.settings.open_with_best = True
         return
     if read_settings(c, rev) or read_moves(c, rev, names):
@@ -312,7 +334,7 @@ def read_clause(c: str, rev: Revision, names: dict[str, str]) -> None:
             rev.changes.append(change(action, tgt, c))
         return
     # No part named: the whole video.
-    r = rules_request(c)
+    r = plain_request(c)
     if r.length is None:
         if said(c, r"\b(shorter|shorten|tighten|trim|too long|cut (it )?down|less long)\b"):
             rev.length_step = -1
@@ -765,10 +787,11 @@ class Editing:
                 if a.media.kind == "photo":
                     if any(x.source == a.source for x in self.on()) or length > MAX_PHOTO:
                         continue
-                    v = float(mt.frame_scores(a.frames, rng).mean()) if a.frames else 0.0
+                    v = float(mt.frame_scores(a.frames, rng, presets.taste(self.o.preset)).mean()) if a.frames else 0.0
                     found = (v + 0.15, a, 0.0, length)
                 else:
-                    w = mt.best_window(a, length, [(s, e) for src, s, e in taken if src == a.source], rng)
+                    w = mt.best_window(a, length, [(s, e) for src, s, e in taken if src == a.source], rng,
+                                       presets.taste(self.o.preset))
                     if w is None or w[1] - w[0] < length - 0.01:
                         continue
                     found = (w[2] + (0.15 if a.source != c.source else 0.0), a, w[0], w[1])
@@ -795,8 +818,25 @@ class Editing:
     def reorder_check(self) -> bool:
         if self.montage:
             return True
-        self.not_done.append("moving parts of a talking video around (what you say would be out of order)")
+        several = len({c.source for c in self.p.clips}) > 1
+        self.not_done.append("moving parts of a talking video around (what you say would be out of order)"
+                             + ("; a whole file can be moved, for example “put the second file first”" if several else ""))
         return False
+
+    def move_file(self, ch: Change, to: int) -> None:
+        """In a video joined from several talking videos, a whole file can go first or last."""
+        mine = [c for c in self.p.clips if c.source == ch.text]
+        name = self.ctx.names.get(ch.text or "", ch.text)
+        if not mine:
+            self.not_done.append(f"{name} is not in this video")
+            return
+        order = list(dict.fromkeys(c.source for c in self.on()))
+        if order and order[0 if to == 0 else -1] == ch.text:
+            self.not_done.append(f"{name} is already {'first' if to == 0 else 'last'}")
+            return
+        rest = [c for c in self.p.clips if c.source != ch.text]
+        self.p.clips = mine + rest if to == 0 else rest + mine
+        self.done.append(f"moved {name} to the {'start' if to == 0 else 'end'}")
 
     def do_improve(self, ch: Change) -> None:
         if self.montage:
@@ -811,6 +851,9 @@ class Editing:
         self.move(ch, len(self.p.clips) - 1)
 
     def move(self, ch: Change, to: int) -> None:
+        if not self.montage and ch.where == "file" and len({c.source for c in self.p.clips}) > 1:
+            self.move_file(ch, to)
+            return
         if not self.reorder_check():
             return
         parts = self.parts(ch)
@@ -884,7 +927,7 @@ class Editing:
                     can_judge = True
                 except Exception as e:  # the local model failing must not stop the change
                     log.warning("Local model could not judge sentences: %s", e)
-            scored = [(s[0].words[0].start, s[-1].words[-1].end, v) for s, v in zip(said_, values)]
+            scored = [(s[0].source, s[0].words[0].start, s[-1].words[-1].end, v) for s, v in zip(said_, values)]
             notes = len(self.p.notes)
             shorten(self.p, scored, target, can_judge)
             extra = self.p.notes[notes:]
@@ -1072,12 +1115,13 @@ class Editing:
             a = items.get(c.source)
             if a is None or not a.frames:
                 return -9
-            scores = mt.frame_scores(a.frames, rng)
+            scores = mt.frame_scores(a.frames, rng, presets.taste(self.o.preset))
             if a.media.kind == "photo":
                 return float(scores.mean())
             return mt.window_value(np.array([f.time for f in a.frames]), scores, np.array(a.scenes), c.start, c.end)
 
         best = max(on, key=value)
+        self.option_changes["open_with_best"] = True  # a later fresh plan starts with its best shot too
         if best is on[0]:
             self.not_done.append("the strongest shot is already first")
             return
@@ -1091,6 +1135,10 @@ class Editing:
     def replan(self, rev: Revision) -> None:
         s, o = rev.settings, self.o
         update = {}
+        if s.preset and s.preset != o.preset:
+            update["preset"] = s.preset
+        elif s.preset:
+            self.not_done.append(f"it is already a {presets.PRESETS[s.preset]['title'].lower()} video")
         if s.pace and s.pace != o.pace:
             update |= {"pace": s.pace, "shot_seconds": None}
         elif s.pace and o.shot_seconds and self.montage:
@@ -1112,7 +1160,10 @@ class Editing:
         carry(self.p, fresh, self.montage)
         self.p = fresh
         self.option_changes |= update
+        self.o = o.model_copy(update=update)  # the rest of the change works with the new settings
         bits = []
+        if "preset" in update:
+            bits.append(f"the {presets.PRESETS[update['preset']]['title'].lower()} style")
         if "pace" in update:
             bits.append(f"a {update['pace']} pace")
         if "length" in update:
@@ -1169,7 +1220,7 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
 def revise(plan: EditPlan, rev: Revision, ctx: Context) -> Outcome:
     """Apply a change request to a plan. Only what the request names changes."""
     e = Editing(plan, ctx)
-    s = fit(rev.settings, ctx.mode)
+    s = fit(rev.settings, ctx.mode, length=False)
     rev = rev.model_copy(update={"settings": s})
     e.not_done += list(s.unsupported)
     e.replan(rev)

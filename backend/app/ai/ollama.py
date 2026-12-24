@@ -15,7 +15,7 @@ from ..schema import Caption, EditPlan, Options, Zoom
 from .base import Analysis
 from .request import Request, merge, rules_request
 from .revise import Change, Revision, read_change
-from .rules import RulesProvider, importance_by_rules, shorten
+from .rules import RulesProvider, importance_by_rules, shorten, spans
 
 log = logging.getLogger(__name__)
 BATCH = 40
@@ -88,7 +88,7 @@ def sentences(captions: list[Caption]) -> list[list[Caption]]:
     """Join captions back into sentences: small models judge fragments badly."""
     out: list[list[Caption]] = [[]]
     for c in captions:
-        gap = out[-1] and c.words[0].start - out[-1][-1].words[-1].end > 1
+        gap = out[-1] and (c.source != out[-1][-1].source or c.words[0].start - out[-1][-1].words[-1].end > 1)
         if gap or len(out[-1]) >= 10:
             out.append([])
         out[-1].append(c)
@@ -187,20 +187,21 @@ class OllamaProvider(RulesProvider):
         return merge(rules, Request(pace=None if a.pace == "not mentioned" else a.pace,
                                     look=None if a.look == "not mentioned" else a.look))
 
-    def create_edit_plan(self, a: Analysis, o: Options) -> EditPlan:
-        plan = super().create_edit_plan(a, o.model_copy(update={"trim_to": None}))
+    def judge(self, plan: EditPlan, o: Options) -> EditPlan:
+        """Score every sentence with the local model: the strongest are highlighted and zoomed, and the
+        weakest go first when the video must be shorter."""
         if not plan.captions:
             if o.trim_to:
                 shorten(plan, [], o.trim_to, can_judge=False)
             return plan
-        said = sentences(plan.captions)
+        said = spans(plan.captions)
         try:
             scores = []
             for at in range(0, len(said), BATCH):
-                scores += self.score([say(s) for s in said[at:at + BATCH]])
+                scores += self.score([say(caps) for *_, caps in said[at:at + BATCH]])
         except (httpx.HTTPError, ValueError, KeyError) as e:
             log.warning("Local model failed, using rules only: %s", e)
-            plan = super().create_edit_plan(a, o)
+            plan = super().judge(plan, o)
             plan.notes.append("The local AI model did not answer properly, so this edit uses rules only.")
             return plan
         good = [i for i, v in enumerate(scores) if v >= 4]
@@ -208,15 +209,14 @@ class OllamaProvider(RulesProvider):
         if o.trim_to:
             # Greetings and sign-offs go first, below anything the model scored: a small model sometimes
             # rates a key point as low as small talk.
-            ranked = [0 if importance_by_rules(say(s)) == 1 else v for s, v in zip(said, scores)]
-            shorten(plan, [(s[0].words[0].start, s[-1].words[-1].end, v) for s, v in zip(said, ranked)],
-                    o.trim_to, can_judge=True)
-        for sentence in chosen:
-            for cap in sentence:
+            ranked = [0 if importance_by_rules(say(caps)) == 1 else v for (*_, caps), v in zip(said, scores)]
+            shorten(plan, [(src, s, e, v) for (src, s, e, _), v in zip(said, ranked)], o.trim_to, can_judge=True)
+        for src, s, e, caps in chosen:
+            for cap in caps:
                 cap.highlight = True
-            mid = (sentence[0].words[0].start + sentence[-1].words[-1].end) / 2
+            mid = (s + e) / 2
             for c in plan.clips:
-                if o.zooms and c.enabled and c.start <= mid < c.end:
+                if o.zooms and c.enabled and c.source == src and c.start <= mid < c.end:
                     c.zoom = Zoom(start=1.0, end=1.18)
         plan.planned_by = self.name
         return plan
