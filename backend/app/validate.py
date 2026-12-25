@@ -42,6 +42,17 @@ def validate_plan(plan: EditPlan, media: dict[str, Media]) -> None:
             bad.append(f"Caption {cap.id} uses a missing file: {cap.source}")
         if any(w.end < w.start for w in cap.words):
             bad.append(f"Caption {cap.id} has a word that ends before it starts")
+    tids = [t.id for t in plan.titles]
+    if len(tids) != len(set(tids)):
+        bad.append("Two titles share the same id")
+    for kind in ("opening", "ending"):
+        if sum(t.kind == kind for t in plan.titles) > 1:
+            bad.append(f"There is more than one {kind} title")
+    for t in plan.titles:
+        if t.kind == "text" and t.clip not in ids:
+            bad.append(f"Text “{t.text}” is on a clip that does not exist")
+        if t.kind != "text" and t.clip is not None:
+            bad.append(f"The {t.kind} title cannot belong to a clip")
     if plan.music:
         m = media.get(plan.music.source)
         if m is None or m.kind != "music":

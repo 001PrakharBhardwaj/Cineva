@@ -17,6 +17,7 @@ CaptionPosition = Literal["bottom", "middle", "top"]
 Transition = Literal["cut", "dissolve", "fade_black", "slide", "wipe", "zoom", "whip"]
 # The plan's choice of transitions. "auto" lets the planner choose from the pace and the music.
 # "between" keeps cuts inside each file and dissolves where one file gives way to the next.
+TitleStyle = Literal["bold", "elegant", "minimal"]  # the lettering of titles
 TransitionStyle = Literal["auto", "none", "between", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip"]
 # Ready-made kinds of video. A preset fills the form's choices and changes which moments are judged best.
 Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights"]
@@ -45,6 +46,9 @@ class Options(Strict):
     beat_zooms: bool | None = None  # quick zoom punches on strong beats; None lets the planner choose
     look: Look | None = None  # colour look chosen in the form or by a preset; a request or reference wins
     caption_size: CaptionSize | None = None
+    title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
+    subtitle: str | None = Field(None, max_length=80)
+    end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
     shot_seconds: float | None = Field(None, ge=0.3, le=15)  # how long a shot lasts, when copied from a reference
     reference: str | None = Field(None, pattern=r"^reference\.[a-z0-9]{2,5}$")  # set by the server, never the page
     reference_name: str | None = Field(None, max_length=200)
@@ -97,6 +101,19 @@ class Caption(Strict):
     highlight: bool = False
 
 
+class Title(Strict):
+    """Text on the picture. An opening title starts the video, an ending closes it, and other text sits on one
+    clip, so it moves with that clip when shots are moved, and is hidden while the clip is cut."""
+    id: str
+    kind: Literal["opening", "ending", "text"] = "text"
+    text: str = Field(min_length=1, max_length=80)
+    sub: str | None = Field(None, max_length=80)  # a smaller second line
+    clip: str | None = None  # for "text": the clip it is shown on
+    offset: float = Field(0, ge=0, le=600)  # for "text": seconds after that clip starts
+    seconds: float = Field(2.5, ge=0.5, le=10)
+    position: CaptionPosition = "middle"
+
+
 class Music(Strict):
     source: str
     start: float = Field(0, ge=0)  # where in the song the video begins
@@ -127,5 +144,7 @@ class EditPlan(Strict):
     caption_position: CaptionPosition = "bottom"
     transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
     beat_zooms: bool = False
+    titles: list[Title] = Field([], max_length=20)
+    title_style: TitleStyle = "bold"
     planned_by: str = "rules"
     notes: list[str] = []
