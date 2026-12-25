@@ -167,7 +167,46 @@ def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
     return out
 
 
-def write_captions(p: EditPlan, path: Path) -> None:
+# Lettering of titles: font, bold, italic, letter spacing, size compared with the bold style, and how wide a
+# letter is compared with its height (to keep a long title on the screen).
+TITLE_FONTS = {"bold": ("Arial Black", -1, 0, 1, 1.0, 0.72), "elegant": ("Georgia", 0, -1, 1, 1.0, 0.55),
+               "minimal": ("Segoe UI Light", 0, 0, 4, 0.9, 0.6)}
+
+
+def title_lines(p: EditPlan) -> list[tuple[float, float, str]]:
+    """Every title as a line of the caption file: placed, sized to fit, fading in with a slight grow."""
+    from .ai.titles import shown
+    font, bold, italic, spacing, scale, wide = TITLE_FONTS[p.title_style]
+    short, tall = min(p.width, p.height), p.height > p.width
+    out = []
+    for t, s, e in shown(p):
+        want = short * (0.13 if tall else 0.11) * scale * (0.6 if t.kind == "text" else 1)
+        fit = lambda letters: 0.88 * p.width / (max(letters, 1) * wide + spacing * letters / 40)
+        words, lines = escape(t.text), [escape(t.text)]
+        if fit(len(words)) < 0.8 * want and " " in words:
+            # Too long for one line at a good size: two balanced lines read better than small letters.
+            gaps = [i for i, ch in enumerate(words) if ch == " "]
+            cut = min(gaps, key=lambda i: abs(i - len(words) / 2))
+            lines = [words[:cut], words[cut + 1:]]
+        size = max(short * (0.06 if t.kind != "text" else 0.045), min(want, fit(max(map(len, lines)))))
+        sub = max(short * 0.045, size * 0.5)
+        y = {"top": 0.2 if tall else 0.17, "middle": 0.5, "bottom": 0.7 if tall else 0.8}[t.position] * p.height
+        fade = min(350, round((e - s) * 1000 / 4))
+        # Thin letters get a soft glow instead of a hard outline, which looks dirty on them.
+        edge = (rf"\bord{size * 0.05:.1f}\shad{size * 0.04:.1f}\4a&H80&" if bold or italic
+                else rf"\bord{size * 0.05:.1f}\3a&H60&\blur{size * 0.08:.1f}\shad0")
+        tags = (rf"{{\an5\pos({p.width / 2:.0f},{y:.0f})\fn{font}\b{1 if bold else 0}\i{1 if italic else 0}"
+                rf"\fsp{spacing}\fs{size:.0f}{edge}"
+                rf"\fad({fade},{fade})\fscx94\fscy94\t(0,{fade * 2},\fscx100\fscy100)}}")
+        text = tags + r"\N".join(lines)
+        if t.sub:
+            text += rf"\N{{\fs{sub:.0f}\b0\fsp{spacing + 1}\bord{sub * 0.06:.1f}}}" + escape(t.sub)
+        out.append((s, e, text))
+    return out
+
+
+def write_captions(p: EditPlan, path: Path) -> bool:
+    """The captions and titles, as one file for the renderer. False when there is nothing to show."""
     short, tall = min(p.width, p.height), p.height > p.width
     size = round(short * (0.085 if tall else 0.065) * CAPTION_SCALE[p.caption_size])
     # ASS alignment: 2 is bottom centre, 5 middle, 8 top. Vertical videos keep clear of the app buttons.
@@ -186,8 +225,14 @@ Style: Default,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
-    body = "".join(f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in caption_lines(p))
+    lines = caption_lines(p) if p.show_captions and p.captions else []
+    titles = title_lines(p)
+    if not lines and not titles:
+        return False
+    body = "".join(f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in lines)
+    body += "".join(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in titles)
     path.write_text(head + body, encoding="utf-8")
+    return True
 
 
 def piece_name(c: Clip, m: Media, p: EditPlan, head: int, tail: int) -> str:
@@ -269,8 +314,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         song = len(args) // 2 if any(half) else 1  # the input number the song will have
         short, preset, crf, audio_rate = QUALITY[quality]
         picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
-        if p.show_captions and p.captions:  # captions go on after the look, so they keep their colours
-            write_captions(p, work / "captions.ass")
+        if write_captions(p, work / "captions.ass"):  # captions and titles go on after the look, so they keep their colours
             picture.append("ass=captions.ass")
         if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions
             k = short / min(p.width, p.height)

@@ -46,7 +46,7 @@ PATTERNS = [  # (what, pattern); the quoted words are always groups 1 and 2
     ("subtitle", r"\b(?:and\s+)?(?:with\s+)?(?:a\s+|the\s+)?sub[\s-]?(?:title|heading|line)" + SAYING + "(?:" + QUOTE + ")"),
     ("end_text", VERB + r"\b(?:end(?:ing)?|closing|final)\s+(?:card|text|title|screen|words?|message|line)" + SAYING + "(?:" + QUOTE + ")"),
     ("end_text", r"\b(?:end|finish|close)\w*(?:\s+the\s+video|\s+it)?\s+with\s+(?:the\s+)?(?:text|words?|card|message|line)?\s*(?:" + QUOTE + ")"),
-    ("text_at", VERB + r"\b(?:text|words?|caption|title|label)?" + SAYING + "(?:" + QUOTE + r")\s*(?:at|from)\s+" + TIME),
+    ("text_at", VERB + r"(?:\b(?:text|words?|caption|title|label)\b)?" + SAYING + "(?:" + QUOTE + r")\s*(?:at|from)\s+" + TIME),
     ("at_text", r"\bat\s+" + TIME + r",?\s+(?:show|put|add|write)\s+(?:the\s+)?(?:text|words?)?\s*(?:" + QUOTE + ")"),
     ("title", VERB + r"\b(?:opening\s+)?(?:title|heading|name)(?:d)?" + SAYING + "(?:" + QUOTE + ")"),
     ("title", r"\b(?:call|name)\s+it\s+(?:" + QUOTE + ")"),
@@ -84,7 +84,7 @@ def extract(text: str) -> tuple[Found, str]:
     if re.search(r"\b(remove|delete|drop|take out|get rid of|hide|lose)\s+(?:all\s+)?(?:the\s+)?(?:text overlays?|on[\s-]screen text|all (?:the )?text)\b", low):
         found.drop.append("all")
     if (not (found.title or found.end_text or found.texts or found.drop)
-            and re.search(r"\b(add|put|want|with|give it)\s+(?:a\s+|an\s+|some\s+)?(?:opening\s+|end\s+)?(?:title|text overlay|end card)\b", low)):
+            and re.search(r"\b(?:a|an|some)\s+(?:opening\s+|end\s+)?(?:title|text overlay|end card)s?\b", low)):
         found.asked_without_words = True
     return found, re.sub(r"\s+", " ", rest).strip()
 

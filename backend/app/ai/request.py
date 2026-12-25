@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..schema import Aspect, CaptionPosition, CaptionSize, EditPlan, Look, Options, Pace, Preset, TransitionStyle
 from . import presets
+from .titles import TimedText, add_text, clock, extract, set_title
 
 
 class Request(BaseModel):
@@ -31,6 +32,10 @@ class Request(BaseModel):
     open_with_best: bool | None = Field(None, description="Start the video with its strongest shot")
     transitions: TransitionStyle | None = Field(None, description="How shots give way to each other")
     beat_zooms: bool | None = Field(None, description="Quick zooms on strong beats of the music")
+    title: str | None = Field(None, max_length=80, description="Opening title, exactly as written")
+    subtitle: str | None = Field(None, max_length=80)
+    end_text: str | None = Field(None, max_length=80, description="Words shown at the end")
+    texts: list[TimedText] = Field([], max_length=8)  # text at moments of the finished video
     unsupported: list[str] = Field([], max_length=6, description="Things asked for that none of these fields cover")
 
 
@@ -55,7 +60,7 @@ NOT_YET = [  # things people ask for that the editor cannot do yet, and how to s
     (r"\breverse\b|\brewind\b", "playing clips backwards"),
     (r"\b(glitch|spin|3d|cube|page[\s-]?turn|morph|flash|light[\s-]?leak) transitions?",
      "that kind of transition (dissolves, fades through black, slides, wipes, zooms and whips are available)"),
-    (r"\btitles?\b|text overlay|\blogo\b|watermark", "titles, text overlays and logos"),
+    (r"\blogo\b|watermark", "logos and watermarks"),
     (r"stickers?|emojis?|\bgifs?\b", "stickers and emoji"),
     (r"sound effects?|\bsfx\b|whoosh", "sound effects"),
     (r"voice[\s-]*over|narrat", "voice-over"),
@@ -85,8 +90,14 @@ def said(text: str, pattern: str) -> bool:
 
 
 def rules_request(prompt: str) -> Request:
+    # Words to show on screen first, as typed. They are then taken out, so a title such as
+    # "Fast and Furious" is never read as asking for a fast pace.
+    found, prompt = extract(prompt)
     t = " " + re.sub(r"\s+", " ", prompt.lower().replace("’", "'")) + " "
-    r = Request(length=seconds(t), preset=presets.detect(t))
+    r = Request(length=seconds(t), preset=presets.detect(t), title=found.title, subtitle=found.subtitle,
+                end_text=found.end_text, texts=found.texts)
+    if found.asked_without_words:
+        r.unsupported.append("a title without its words (write them in quotes, for example: title “Goa 2026”)")
     if said(t, r"\b(fast(?![\s-]*forward)|quick|snappy|energetic|hype|upbeat|rapid|tiktok style)\b"):
         r.pace = "fast"
     elif said(t, r"\b(slow|calm|relaxed|chill|gentle|peaceful|laid[\s-]back|easy[\s-]going)\b") and not said(t, r"slow[\s-]*mo"):
@@ -205,6 +216,12 @@ def finish(plan: EditPlan, r: Request) -> EditPlan:
         plan.caption_size = r.caption_size
     if r.caption_position:
         plan.caption_position = r.caption_position
+    if r.title:
+        set_title(plan, "opening", r.title, r.subtitle)
+    if r.end_text:
+        set_title(plan, "ending", r.end_text)
+    for x in r.texts:
+        add_text(plan, x.text, x.at)
     return plan
 
 
@@ -264,6 +281,11 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append(TRANSITION_NAMES[r.transitions])
     if r.beat_zooms is not None:
         parts.append("zooms on the beat" if r.beat_zooms else "no zooms on the beat")
+    if r.title:
+        parts.append(f"the title “{r.title}”" + (f" with “{r.subtitle}” under it" if r.subtitle else ""))
+    if r.end_text:
+        parts.append(f"“{r.end_text}” at the end")
+    parts += [f"“{x.text}” at {clock(x.at)}" for x in r.texts]
     out = [f"From your request: {', '.join(parts)}." if parts else
            "Nothing in your request matched a setting the editor has, so the form's choices were used."]
     if r.unsupported:

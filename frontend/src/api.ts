@@ -15,13 +15,26 @@ export type Options = {
   preset?: Preset
   look?: Look | null
   caption_size?: 'small' | 'medium' | 'large' | null
+  title?: string | null
+  subtitle?: string | null
+  end_text?: string | null
+  title_style?: TitleStyle | null
   reference_name?: string | null
+}
+export type TitleStyle = 'bold' | 'elegant' | 'minimal'
+export const LETTERING: [TitleStyle, string][] = [['bold', 'Bold'], ['elegant', 'Elegant'], ['minimal', 'Thin and simple']]
+export type Title = {
+  id: string; kind: 'opening' | 'ending' | 'text'; text: string; sub: string | null
+  clip: string | null; offset: number; seconds: number; position: 'bottom' | 'middle' | 'top'
 }
 export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights'
 /** What a preset chooses for one kind of video. */
 export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
   'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers'>>
-export type PresetInfo = { name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices }
+export type PresetInfo = {
+  name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices
+  lettering: TitleStyle; hints: { title?: string; subtitle?: string; end_text?: string }
+}
 export type Transition = 'cut' | 'dissolve' | 'fade_black' | 'slide' | 'wipe' | 'zoom' | 'whip'
 export type TransitionStyle = 'auto' | 'none' | 'between' | 'smooth' | 'dynamic' | 'fade_black' | 'slide' | 'zoom' | 'whip'
 export const TRANSITIONS: [TransitionStyle, string][] = [['none', 'Straight cuts'], ['smooth', 'Smooth dissolves'],
@@ -55,7 +68,7 @@ export type Plan = {
   version: 1; width: number; height: number; fps: number; show_captions: boolean
   clips: Clip[]; captions: Caption[]; music: Music | null; look: Look
   caption_size: 'small' | 'medium' | 'large'; caption_position: 'bottom' | 'middle' | 'top'; planned_by: string; notes: string[]
-  transitions: TransitionStyle; beat_zooms: boolean
+  transitions: TransitionStyle; beat_zooms: boolean; titles: Title[]; title_style: TitleStyle
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {

@@ -14,6 +14,7 @@ from .. import config
 from ..schema import Caption, EditPlan, Options, Zoom
 from .base import Analysis
 from .request import Request, merge, rules_request
+from .titles import extract
 from .revise import Change, Revision, read_change
 from .rules import RulesProvider, importance_by_rules, shorten, spans
 
@@ -180,7 +181,8 @@ class OllamaProvider(RulesProvider):
         if rules.pace and rules.look:
             return rules
         try:
-            a = self.ask(READ + prompt.replace("\n", " ")[:600], Reading)
+            # Words meant for a title are taken out first: "Fast and Furious" is not a pace.
+            a = self.ask(READ + extract(prompt)[1].replace("\n", " ")[:600], Reading)
         except (httpx.HTTPError, ValueError, KeyError) as e:
             log.warning("Local model could not read the request, using rules only: %s", e)
             return rules

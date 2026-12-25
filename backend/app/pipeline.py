@@ -12,6 +12,8 @@ from .ai import Analysis, choose_provider
 from .ai.montage import Song
 from .ai.request import Request, apply, describe, finish, fit
 from .ai.revise import Context, revise, size_for
+from .ai import presets
+from .ai.titles import set_title
 from .ai.transitions import choose, dress
 from .ffmpeg import FFmpegError, Stopped
 from .render import render
@@ -158,6 +160,11 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
         plan.look = o.look
     if o.caption_size and o.mode == "talking" and not o.reference:
         plan.caption_size = o.caption_size
+    plan.title_style = o.title_style or presets.lettering(o.preset)
+    if o.title and o.title.strip():
+        set_title(plan, "opening", o.title.strip(), (o.subtitle or "").strip() or None)
+    if o.end_text and o.end_text.strip():
+        set_title(plan, "ending", o.end_text.strip())
     if r is not None:
         plan = finish(plan, r)
         plan.notes = describe(r, o.mode) + plan.notes

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
-  api, LOOKS, TRANSITIONS, size, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
+  api, LETTERING, LOOKS, TRANSITIONS, size, type Title, type TitleStyle, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
   type Shape, type TransitionStyle,
 } from './api'
 
@@ -76,6 +76,93 @@ function Exports({ project, act, editable }: { project: Project; act: (w: () => 
 
 type Props = { project: Project; refresh: () => Promise<void>; close: () => void }
 type Original = { file: string; t: number }
+
+/** Where each clip that is in the video starts and ends in the finished video, as the renderer counts it. */
+function spans(plan: Plan) {
+  let at = 0
+  return plan.clips.filter((c) => c.enabled).map((c) => {
+    const length = Math.max(1, Math.round((c.end - c.start) * plan.fps)) / plan.fps
+    const span = { id: c.id, start: at, end: at + length }
+    at += length
+    return span
+  })
+}
+
+/** Titles and text on the picture. Text sits on the shot shown when it was added, and moves with it. */
+function Titles({ plan, setPlan, now }: { plan: Plan; setPlan: (p: Plan) => void; now: () => number }) {
+  const parts = spans(plan)
+  const total = parts.length ? parts[parts.length - 1].end : 0
+  const fresh = () => { let n = 1; while (plan.titles.some((t) => t.id === `x${n}`)) n++; return `x${n}` }
+  const put = (titles: Title[]) => setPlan({ ...plan, titles })
+  const edit = (t: Title, change: Partial<Title>) => put(plan.titles.map((x) => (x.id === t.id ? { ...x, ...change } : x)))
+  const main = (kind: 'opening' | 'ending') => plan.titles.find((t) => t.kind === kind)
+  function setMain(kind: 'opening' | 'ending', text: string) {
+    const old = main(kind)
+    if (old) put(text ? plan.titles.map((x) => (x === old ? { ...x, text } : x)) : plan.titles.filter((x) => x !== old))
+    else if (text) put([...plan.titles, { id: fresh(), kind, text, sub: null, clip: null, offset: 0,
+      seconds: Math.round(Math.min(kind === 'opening' ? 3 : 3.5, Math.max(1, total / 3)) * 10) / 10, position: 'middle' }])
+  }
+  function addText() {
+    const at = Math.min(Math.max(0, now()), total - 0.01)
+    const span = parts.find((x) => x.start <= at && at < x.end) ?? parts[parts.length - 1]
+    if (!span) return
+    const position = plan.show_captions && plan.captions.length ? (plan.caption_position === 'bottom' ? 'top' : 'bottom') : 'middle'
+    put([...plan.titles, { id: fresh(), kind: 'text', text: 'Your text', sub: null, clip: span.id,
+      offset: Math.round((at - span.start) * 100) / 100, seconds: 2.5, position }])
+  }
+  const when = (t: Title) => { const x = parts.find((p) => p.id === t.clip); return x ? x.start + t.offset : null }
+  const opening = main('opening'), ending = main('ending')
+  const texts = plan.titles.filter((t) => t.kind === 'text').sort((a, b) => (when(a) ?? 1e9) - (when(b) ?? 1e9))
+  return (
+    <details className="titles-panel" open={plan.titles.length > 0}>
+      <summary>Titles and text{plan.titles.length ? ` (${plan.titles.length})` : ''}</summary>
+      <div className="fields">
+        <label>Opening title
+          <input maxLength={80} value={opening?.text ?? ''} placeholder="None" onChange={(e) => setMain('opening', e.target.value)} />
+        </label>
+        <label>Line under it
+          <input maxLength={80} value={opening?.sub ?? ''} placeholder="None" disabled={!opening}
+            onChange={(e) => opening && edit(opening, { sub: e.target.value || null })} />
+        </label>
+        <label>Closing words
+          <input maxLength={80} value={ending?.text ?? ''} placeholder="None" onChange={(e) => setMain('ending', e.target.value)} />
+        </label>
+        <label>Lettering
+          <select value={plan.title_style} onChange={(e) => setPlan({ ...plan, title_style: e.target.value as TitleStyle })}>
+            {LETTERING.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </select>
+        </label>
+      </div>
+      {texts.length > 0 && (
+        <ul className="texts">
+          {texts.map((t) => {
+            const at = when(t)
+            return (
+              <li key={t.id} className={at == null ? 'cut' : ''}>
+                <span className="time">{at == null ? 'hidden' : time(at)}</span>
+                <input maxLength={80} value={t.text} aria-label="Text" onChange={(e) => edit(t, { text: e.target.value })} />
+                <select aria-label="Where on the picture" value={t.position} onChange={(e) => edit(t, { position: e.target.value as Title['position'] })}>
+                  <option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option>
+                </select>
+                <select aria-label="How long" value={t.seconds} onChange={(e) => edit(t, { seconds: Number(e.target.value) })}>
+                  {[1.5, 2.5, 4, 6].map((n) => <option key={n} value={n}>{n} s</option>)}
+                </select>
+                <button aria-label={`Remove “${t.text}”`} onClick={() => put(plan.titles.filter((x) => x !== t))}>✕</button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <p className="hint">
+        <button onClick={addText}>Add text here</button> adds text where the edited video is paused. Text stays with its shot when shots
+        move, and is hidden while that shot is cut.
+      </p>
+    </details>
+  )
+}
+
+/** Titles left empty are dropped rather than refused. */
+const tidy = (p: Plan): Plan => ({ ...p, titles: p.titles.filter((t) => t.text.trim()).map((t) => ({ ...t, text: t.text.trim() })) })
 
 export function Editor({ project, refresh, close }: Props) {
   const [saved, setSaved] = useState<SavedPlan>()
@@ -360,8 +447,9 @@ export function Editor({ project, refresh, close }: Props) {
               )}
               <span />
               {changed && <button onClick={() => setPlan(saved.plan)}>Discard changes</button>}
-              <button className="primary" disabled={!changed} onClick={() => act(() => api.savePlan(id, plan))}>Update video</button>
+              <button className="primary" disabled={!changed} onClick={() => act(() => api.savePlan(id, tidy(plan)))}>Update video</button>
             </div>
+            <Titles plan={plan} setPlan={setPlan} now={() => (!original && video.current ? video.current.currentTime : 0)} />
             {montage ? (
               <>
                 <p className="hint">

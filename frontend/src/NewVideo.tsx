@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, LOOKS, TRANSITIONS, type Look, type Options, type Preset, type PresetInfo, type Project, type TransitionStyle } from './api'
+import { api, LETTERING, LOOKS, TRANSITIONS, type Look, type Options, type Preset, type PresetInfo, type Project, type TitleStyle, type TransitionStyle } from './api'
 
 const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'],
   ['te', 'Telugu'], ['mr', 'Marathi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
@@ -10,7 +10,8 @@ const EXAMPLES = {
   talking: ['Under 45 seconds, fast, big captions at the top', 'Keep the ums, warm look, wide for YouTube',
     'Calm pace, black and white, no zooms'],
   montage: ['30 seconds, cinematic, start with the best shot', 'Energetic and colourful, 15 seconds, music only',
-    'Slow and warm, like old summer memories', 'Fast, zoom transitions, zooms on the beat'],
+    'Slow and warm, like old summer memories', 'Fast, zoom transitions, zooms on the beat',
+    'Birthday party, title "Happy birthday!", end with "Love you"'],
 }
 const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
 const isVideo = (f: File) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name)
@@ -54,7 +55,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   /** A preset fills in the choices below. Any of them can still be changed by hand. */
   function pick(name: Preset) {
     const info = presets.find((x) => x.name === name)
-    setO({ ...o, ...PLAIN, ...(info?.[o.mode] ?? {}), preset: name })
+    setO({ ...o, ...PLAIN, ...(info?.[o.mode] ?? {}), preset: name, title_style: null })
   }
 
   function switchTo(mode: Options['mode']) {
@@ -205,8 +206,29 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
             <button key={x} type="button" onClick={() => setO({ ...o, prompt: x })}>{x}</button>
           ))}
         </span>
-        <small>The editor understands length, pace, shape, colour look, captions and zooms. Anything you write here wins over the choices below.</small>
+        <small>The editor understands the kind of video, length, pace, shape, colour look, captions, zooms, transitions and titles (put the words in quotes). Anything you write here wins over the choices below.</small>
       </label>
+      <fieldset className="titles">
+        <legend>Titles (optional)</legend>
+        <label>Opening title
+          <input maxLength={80} value={o.title ?? ''} placeholder={chosen?.hints.title ?? (montage ? 'Goa 2026' : 'How to fix a bike chain')}
+            onChange={(e) => setO({ ...o, title: e.target.value || null })} />
+        </label>
+        <label>Line under it
+          <input maxLength={80} value={o.subtitle ?? ''} placeholder={chosen?.hints.subtitle ?? 'A family trip'} disabled={!o.title}
+            onChange={(e) => setO({ ...o, subtitle: e.target.value || null })} />
+        </label>
+        <label>Closing words
+          <input maxLength={80} value={o.end_text ?? ''} placeholder={chosen?.hints.end_text ?? 'Thanks for watching'}
+            onChange={(e) => setO({ ...o, end_text: e.target.value || null })} />
+        </label>
+        <label>Lettering
+          <select value={o.title_style ?? chosen?.lettering ?? 'bold'} onChange={(e) => setO({ ...o, title_style: e.target.value as TitleStyle })}>
+            {LETTERING.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </select>
+        </label>
+        <small>The title shows over the first seconds and the closing words over the last. You can add text at any moment once the video is made.</small>
+      </fieldset>
       <div className="fields">
         <label>Shape
           <select value={o.aspect} onChange={(e) => setO({ ...o, aspect: e.target.value as Options['aspect'] })}>

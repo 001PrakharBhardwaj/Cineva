@@ -22,6 +22,12 @@ Pick what kind of video it is, and the editor makes the choices for you:
 The form fills in its choices, and you can still change any of them. Writing "a promo for my cafe" or "birthday party
 montage" picks the kind too, and "make it a travel video" changes a finished one.
 
+Either kind can have titles: an opening title with a line under it, closing words (a shop's address, "thanks for
+watching"), and text at any moment. Type them in the form, write them in a request in quotes (title "Goa 2026", end with
+"Open daily, 8am to 10pm"), or add them later: "change the title to "Goa 2027"", "add the text "Day 2" at 0:12",
+"make the titles elegant", or the **Titles and text** panel in the editor. Text stays with its shot when shots move.
+Lettering comes in three styles (bold, elegant, thin), and each kind of video picks the one that suits it.
+
 For either one you can also describe what you want in your own words, such as "30 seconds, cinematic, start with the
 best shot" or "under a minute, fast, big captions at the top". The editor understands length, pace, shape, colour
 look, captions and zooms, and tells you plainly about anything it can't do yet.
@@ -82,6 +88,7 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | Turn speech into timed words | `backend/app/speech.py` |
 | Transitions between shots and zooms on the beat | `backend/app/ai/transitions.py` |
 | Kinds of video (travel, vlog, birthday, promo, highlights) and how each judges a good moment | `backend/app/ai/presets.py` |
+| Titles and text: reading them from requests, placing them on the timeline | `backend/app/ai/titles.py` |
 | Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py`. Change requests: `ai/revise.py` | `backend/app/ai/` |
 | Keep the analysis of a project's files, for later changes | `backend/app/saved.py` |
 | How long projects are kept, deleting originals, space used | `backend/app/privacy.py` |
@@ -109,7 +116,10 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 
 - The speech model often leaves out "um" and "uh". One it doesn't write down can't be cut automatically.
 - HDR phone videos may look pale. Turn HDR off in the phone's camera settings for now.
-- Captions use Arial. Other scripts rely on the fonts Windows has installed.
+- Captions use Arial; titles use Arial Black, Georgia or Segoe UI Light. Other scripts rely on the fonts Windows has
+  installed.
+- Titles are written words only: no logos, stickers or animated text beyond a fade and a slight grow. Words for a title
+  must be in quotes in a request (or after "titled"), so the editor never mistakes them for instructions.
 - Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
   so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
 - Montages have no captions, and speech in the clips is not transcribed.

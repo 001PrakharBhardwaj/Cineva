@@ -14,7 +14,7 @@ from typing import Callable, Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-from ..schema import Clip, EditPlan, Media, Music, Options, Zoom
+from ..schema import CaptionPosition, Clip, EditPlan, Media, Music, Options, TitleStyle, Zoom
 from ..validate import MAX_PHOTO, MIN_CLIP
 from . import montage as mt
 from .base import Analysis
@@ -22,6 +22,7 @@ from .request import NUMBERS, Request, fit, rules_request, said
 from .rules import LEEWAY, PUNCH, importance_by_rules, shorten
 from .transitions import dress
 from . import presets
+from . import titles as tt
 
 log = logging.getLogger(__name__)
 
@@ -54,12 +55,16 @@ class Revision(BaseModel):
     music: Literal["on", "off", "louder", "quieter"] | None = None
     sound: Literal["louder", "quieter"] | None = None  # the clips' own sound
     length_step: int = 0  # -1 shorter, 1 longer, when no length is given
+    drop_titles: list[str] = []  # "opening", "ending", "all", or the words of one text, lowercased
+    title_style: TitleStyle | None = None
+    title_position: CaptionPosition | None = None
     unread: list[str] = []  # parts of the request nothing understood
 
     def empty(self) -> bool:
         s = self.settings
         return not (self.undo or self.changes or self.caption_step or self.music or self.sound or self.length_step
-                    or s.unsupported or any(getattr(s, k) is not None for k in Request.model_fields if k != "unsupported"))
+                    or self.drop_titles or self.title_style or self.title_position or s.unsupported
+                    or any(getattr(s, k) not in (None, []) for k in Request.model_fields if k != "unsupported"))
 
 
 # ---------------------------------------------------------------- reading
@@ -199,6 +204,22 @@ def read_settings(c: str, rev: Revision) -> bool:
             elif v is not None:
                 setattr(rev.settings, k, v)
 
+    if said(c, r"\btitles?\b|\bend (card|text|screen)\b|\btext overlays?\b|\ball (the )?text\b|\bon[\s-]screen text\b"):
+        for pattern, style in [(r"\b(elegant|classy|fancy|serif|italic|wedding|script)\b", "elegant"),
+                               (r"\b(simple|minimal|clean|plain|thin|light)\b", "minimal"),
+                               (r"\b(bold|strong|punchy|thick|heavy)\b", "bold")]:
+            if said(c, pattern):
+                rev.title_style = style
+                break
+        m = re.search(r"\b(?:to|at|on|in) the (top|middle|cent(?:er|re)|bottom)\b|\b(higher|up|lower|down)\b", c)
+        if m:
+            word = m.group(1) or m.group(2)
+            rev.title_position = {"higher": "top", "up": "top", "lower": "bottom", "down": "bottom"}.get(
+                word, "middle" if word.startswith("cent") else word)
+        if not (rev.title_style or rev.title_position or rev.drop_titles or rev.settings.title or rev.settings.end_text
+                or rev.settings.texts or rev.settings.unsupported):
+            rev.unread.append(c)
+        return True
     if said(c, r"\btransitions?\b|\bdissolves?\b|\bcross[\s-]?fad|\bbeat zooms?|\bzoom punch|\bon the beats?\b|"
                r"\bdips? to black"):
         r = plain_request(c)
@@ -300,7 +321,8 @@ def plain_request(c: str) -> Request:
     """A clause read as settings. A kind of video is only taken when asked for in so many words (see wants_preset):
     "cut the party scene" names a part, it does not ask for a party video."""
     r = rules_request(c)
-    r.preset = None
+    r.preset = r.title = r.subtitle = r.end_text = None  # titles were read from the request as typed
+    r.texts = []
     return r
 
 
@@ -358,17 +380,26 @@ def read_clause(c: str, rev: Revision, names: dict[str, str]) -> None:
 
 def read_change(text: str, names: dict[str, str]) -> Revision:
     """Read a change request with fixed rules. names maps each file to what the user called it."""
+    # Words to show on screen keep their capitals, so they are read before the rest is lowercased.
+    found, text = tt.extract(text)
+    rev = Revision(drop_titles=found.drop)
+    rev.settings.title, rev.settings.subtitle, rev.settings.end_text = found.title, found.subtitle, found.end_text
+    rev.settings.texts = found.texts
+    if found.asked_without_words:
+        rev.settings.unsupported.append("a title without its words (write them in quotes, for example: "
+                                        "change the title to “Goa 2026”)")
     t = normalise(text)
-    rev = Revision()
+    if not t and not rev.empty():
+        return rev
     if said(t, UNDO):
         rev.undo = True
         return rev
     subject = None
     for c in clauses(t):
         # "make the captions bigger and move them to the top": "them" is still the captions.
-        if subject and said(c, r"\b(them|they|it|those)\b") and not said(c, r"\b(captions?|subtitles?|music|song)\b"):
+        if subject and said(c, r"\b(them|they|it|those)\b") and not said(c, r"\b(captions?|subtitles?|music|song|titles?)\b"):
             c = re.sub(r"\b(them|they|it|those)\b", subject, c, count=1)
-        m = re.search(r"\b(captions?|subtitles?|music|song)\b", c)
+        m = re.search(r"\b(captions?|subtitles?|music|song|titles?)\b", c)
         subject = m.group(1) if m else None
         read_clause(c, rev, names)
     return rev
@@ -955,6 +986,69 @@ class Editing:
             self.not_done.append(f"it is already about {kept:.0f} seconds")
         self.option_changes["trim_to"] = int(target)
 
+    def titles(self, rev: Revision) -> None:
+        """Opening title, closing words and text at moments. Text is placed on what is shown at that moment now,
+        so it moves with that shot if other changes in the same request move it."""
+        s, p = rev.settings, self.p
+        names = {"opening": "the title", "ending": "the closing words"}
+        for what in rev.drop_titles:
+            if what == "all":
+                if p.titles:
+                    p.titles = []
+                    self.done.append("took out all the titles and text")
+                else:
+                    self.not_done.append("there are no titles or text to take out")
+            elif what in names:
+                gone = [t for t in p.titles if t.kind == what]
+                if gone:
+                    p.titles = [t for t in p.titles if t.kind != what]
+                    self.done.append(f"took out {names[what]} “{gone[0].text}”")
+                else:
+                    self.not_done.append(f"there is no {'title' if what == 'opening' else 'closing text'} to take out")
+            else:
+                gone = [t for t in p.titles if t.text.lower() == what or (t.sub or "").lower() == what]
+                if gone:
+                    p.titles = [t for t in p.titles if t not in gone]
+                    self.done.append(f"took out the text “{gone[0].text}”")
+                else:
+                    self.not_done.append(f"there is no text “{what}” in the video")
+        if s.title:
+            how = tt.set_title(p, "opening", s.title, s.subtitle)
+            self.done.append(f"added the title “{s.title}”" if how == "added" else f"changed the title to “{s.title}”")
+        elif s.subtitle:
+            opening = next((t for t in p.titles if t.kind == "opening"), None)
+            if opening:
+                opening.sub = s.subtitle
+                self.done.append(f"put “{s.subtitle}” under the title")
+            else:
+                self.not_done.append("a line under the title needs a title (for example: title “Goa 2026”)")
+        if s.end_text:
+            how = tt.set_title(p, "ending", s.end_text)
+            self.done.append(f"ended the video with “{s.end_text}”" if how == "added"
+                             else f"changed the closing words to “{s.end_text}”")
+        total = tt.length_of(p)
+        for x in s.texts:
+            if x.at > total:
+                self.not_done.append(f"text at {clock(x.at)} (the video is only {clock(total)} long)")
+                continue
+            tt.add_text(p, x.text, x.at)
+            self.done.append(f"added the text “{x.text}” at {clock(x.at)}")
+        if rev.title_style and rev.title_style != p.title_style:
+            p.title_style = rev.title_style
+            self.done.append(f"changed the titles to the {rev.title_style} lettering")
+        elif rev.title_style:
+            self.not_done.append(f"the titles already use the {rev.title_style} lettering")
+        if rev.title_position:
+            moving = [t for t in p.titles if t.position != rev.title_position]
+            if not p.titles:
+                self.not_done.append("there are no titles to move")
+            elif moving:
+                for t in moving:
+                    t.position = rev.title_position
+                self.done.append(f"moved the titles to the {rev.title_position}")
+            else:
+                self.not_done.append(f"the titles are already at the {rev.title_position}")
+
     def settings(self, rev: Revision) -> None:
         s, p = rev.settings, self.p
         if s.aspect and (p.width, p.height) != self.size(s.aspect):
@@ -1197,6 +1291,8 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     """Settings chosen on the old plan that a fresh plan should keep."""
     new.look, new.grade = old.look, old.grade
     new.transitions, new.beat_zooms = old.transitions, old.beat_zooms
+    new.title_style = old.title_style
+    tt.retarget(old, new)
     new.caption_size, new.caption_position, new.show_captions = old.caption_size, old.caption_position, old.show_captions
     new.notes = [n for n in old.notes]
     if montage:
@@ -1223,6 +1319,7 @@ def revise(plan: EditPlan, rev: Revision, ctx: Context) -> Outcome:
     s = fit(rev.settings, ctx.mode, length=False)
     rev = rev.model_copy(update={"settings": s})
     e.not_done += list(s.unsupported)
+    e.titles(rev)
     e.replan(rev)
     if not e.montage and (s.length or rev.length_step):
         e.set_length(s.length or e.length() * (0.75 if rev.length_step < 0 else 1.3))

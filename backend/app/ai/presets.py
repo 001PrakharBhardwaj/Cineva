@@ -35,11 +35,13 @@ END_STRONG = {"promo", "highlights"}  # the second best shot closes the video
 PRESETS: dict[str, dict] = {
     "travel": {
         "title": "Travel", "blurb": "Scenery first: steady, sharp shots, smooth dissolves and vivid colour.",
+        "lettering": "elegant", "hints": {"title": "Goa 2026", "subtitle": "A family trip"},
         "montage": {"pace": "normal", "transitions": "smooth", "look": "vivid", "beat_zooms": False,
                     "open_with_best": True, "length": 30},
     },
     "vlog": {
         "title": "Vlog", "blurb": "People talking: quick pace, big captions, the clips' own sound kept.",
+        "lettering": "bold", "hints": {"title": "Day 1 in Goa", "end_text": "See you tomorrow!"},
         "talking": {"pace": "fast", "captions": True, "caption_size": "large", "zooms": True,
                     "remove_fillers": True, "transitions": "between"},
         "montage": {"pace": "normal", "transitions": "dynamic", "keep_sound": True, "beat_zooms": False,
@@ -47,16 +49,19 @@ PRESETS: dict[str, dict] = {
     },
     "birthday": {
         "title": "Birthday or party", "blurb": "Faces and smiles first, warm colour, soft dissolves, zooms on the beat.",
+        "lettering": "elegant", "hints": {"title": "Happy birthday, Riya!", "subtitle": "21 today"},
         "montage": {"pace": "normal", "transitions": "smooth", "look": "warm", "beat_zooms": True,
                     "open_with_best": True, "keep_sound": True, "length": 45},
     },
     "promo": {
         "title": "Promo or ad", "blurb": "Short and punchy: fast cuts, lively transitions, bright colour, best shots first and last.",
+        "lettering": "bold", "hints": {"title": "Cafe Lila", "end_text": "Open daily, 8am to 10pm"},
         "montage": {"pace": "fast", "transitions": "dynamic", "look": "bright", "beat_zooms": True,
                     "open_with_best": True, "keep_sound": False, "length": 15},
     },
     "highlights": {
         "title": "Highlights", "blurb": "Sport or action: the moments with movement, fast cuts, best moments first and last.",
+        "lettering": "bold", "hints": {"title": "Season highlights"},
         "montage": {"pace": "fast", "transitions": "dynamic", "look": "cinematic", "beat_zooms": True,
                     "open_with_best": True, "length": 30},
     },
@@ -93,7 +98,12 @@ def taste(preset: str) -> Taste:
     return TASTES.get(preset, PLAIN)
 
 
+def lettering(preset: str) -> str:
+    """The title lettering that suits the kind of video."""
+    return PRESETS.get(preset, {}).get("lettering", "bold")
+
+
 def listing() -> list[dict]:
-    """For the page: every preset, and what it chooses for each kind of video."""
-    return [{"name": k, "title": v["title"], "blurb": v["blurb"],
+    """For the page: every preset, what it chooses for each kind of video, and example titles."""
+    return [{"name": k, "title": v["title"], "blurb": v["blurb"], "lettering": v["lettering"], "hints": v["hints"],
              **{m: v[m] for m in ("talking", "montage") if m in v}} for k, v in PRESETS.items()]

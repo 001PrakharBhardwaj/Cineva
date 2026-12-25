@@ -49,6 +49,7 @@ class Options(Strict):
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
+    title_style: TitleStyle | None = None  # None: what suits the preset
     shot_seconds: float | None = Field(None, ge=0.3, le=15)  # how long a shot lasts, when copied from a reference
     reference: str | None = Field(None, pattern=r"^reference\.[a-z0-9]{2,5}$")  # set by the server, never the page
     reference_name: str | None = Field(None, max_length=200)
