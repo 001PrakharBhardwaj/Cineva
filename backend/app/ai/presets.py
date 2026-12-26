@@ -34,16 +34,17 @@ END_STRONG = {"promo", "highlights"}  # the second best shot closes the video
 # What each preset chooses, per kind of video. Keys are request settings (see request.Request).
 PRESETS: dict[str, dict] = {
     "travel": {
-        "title": "Travel", "blurb": "Scenery first: steady, sharp shots, smooth dissolves and vivid colour.",
+        "title": "Travel", "blurb": "Scenery first: steady, sharp shots, slow motion, smooth dissolves and vivid colour.",
         "lettering": "elegant", "hints": {"title": "Goa 2026", "subtitle": "A family trip"},
         "montage": {"pace": "normal", "transitions": "smooth", "look": "vivid", "beat_zooms": False,
-                    "open_with_best": True, "length": 30},
+                    "open_with_best": True, "length": 30, "slow_motion": True, "steady": True},
     },
     "vlog": {
-        "title": "Vlog", "blurb": "People talking: quick pace, big captions, the clips' own sound kept.",
+        "title": "Vlog", "blurb": "People talking: quick pace, big pop-up captions, clean sound.",
         "lettering": "bold", "hints": {"title": "Day 1 in Goa", "end_text": "See you tomorrow!"},
         "talking": {"pace": "fast", "captions": True, "caption_size": "large", "zooms": True,
-                    "remove_fillers": True, "transitions": "between"},
+                    "remove_fillers": True, "transitions": "between",
+                    "caption_style": "pop", "clean_sound": True},
         "montage": {"pace": "normal", "transitions": "dynamic", "keep_sound": True, "beat_zooms": False,
                     "length": 45},
     },
@@ -51,19 +52,21 @@ PRESETS: dict[str, dict] = {
         "title": "Birthday or party", "blurb": "Faces and smiles first, warm colour, soft dissolves, zooms on the beat.",
         "lettering": "elegant", "hints": {"title": "Happy birthday, Riya!", "subtitle": "21 today"},
         "montage": {"pace": "normal", "transitions": "smooth", "look": "warm", "beat_zooms": True,
-                    "open_with_best": True, "keep_sound": True, "length": 45},
+                    "open_with_best": True, "keep_sound": True, "length": 45, "slow_motion": True},
     },
     "promo": {
-        "title": "Promo or ad", "blurb": "Short and punchy: fast cuts, lively transitions, bright colour, best shots first and last.",
+        "title": "Promo or ad", "blurb": "Short and punchy: fast cuts, speed ramps, whooshes, bright colour, best shots first and last.",
         "lettering": "bold", "hints": {"title": "Cafe Lila", "end_text": "Open daily, 8am to 10pm"},
         "montage": {"pace": "fast", "transitions": "dynamic", "look": "bright", "beat_zooms": True,
-                    "open_with_best": True, "keep_sound": False, "length": 15},
+                    "open_with_best": True, "keep_sound": False, "length": 15, "speed_ramps": True,
+                    "sound_effects": True},
     },
     "highlights": {
-        "title": "Highlights", "blurb": "Sport or action: the moments with movement, fast cuts, best moments first and last.",
+        "title": "Highlights", "blurb": "Sport or action: slow motion, speed ramps and whooshes, best moments first and last.",
         "lettering": "bold", "hints": {"title": "Season highlights"},
         "montage": {"pace": "fast", "transitions": "dynamic", "look": "cinematic", "beat_zooms": True,
-                    "open_with_best": True, "length": 30},
+                    "open_with_best": True, "length": 30, "slow_motion": True, "speed_ramps": True,
+                    "sound_effects": True},
     },
 }
 

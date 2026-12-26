@@ -41,9 +41,9 @@ def test_rules_read_requests(prompt):
 
 
 def test_things_that_cannot_be_done_are_named():
-    r = rules_request("add slow motion, a title and a whoosh sound effect, dark warm look")
+    r = rules_request("play the clips in reverse, a title and a logo, dark warm look")
     text = " ".join(r.unsupported)
-    assert "slow motion" in text and "a title without its words" in text and "sound effects" in text and "mixing colour looks" in text
+    assert "backwards" in text and "a title without its words" in text and "logos" in text and "mixing colour looks" in text
     assert r.look == "warm"
 
 

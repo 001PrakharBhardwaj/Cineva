@@ -29,6 +29,8 @@ def validate_plan(plan: EditPlan, media: dict[str, Media]) -> None:
             bad.append(f"Clip {c.id} shows a photo for longer than {MAX_PHOTO:.0f}s")
         elif m.kind == "video" and c.end > m.duration + TOLERANCE:
             bad.append(f"Clip {c.id} ends at {c.end:.2f}s but the video is {m.duration:.2f}s long")
+        if m is not None and m.kind == "photo" and (c.speed != 1 or c.speed_to):
+            bad.append(f"Clip {c.id} is a photo, which has no speed to change")
         if c.end - c.start < MIN_CLIP:
             bad.append(f"Clip {c.id} is too short or ends before it starts")
     on = [c for c in plan.clips if c.enabled]

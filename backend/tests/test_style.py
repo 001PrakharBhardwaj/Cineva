@@ -39,7 +39,8 @@ def refs(tmp_path_factory):
     reel = cuts(list(np.arange(0, 12.01, 0.5)))
     caps = [Caption(id=f"t{i}", source=c.source, words=[Word(text=w, start=c.start + j * 0.2, end=c.start + j * 0.2 + 0.2)
             for j, w in enumerate(["SO", "MUCH", "FUN"][i % 3:] + ["NOW"])]) for i, c in enumerate(reel)]
-    render(EditPlan(width=360, height=640, fps=25, clips=reel, captions=caps, caption_size="large",
+    # 24 frames a second, so each half-second shot is a whole number of frames and the cuts stay on the beat.
+    render(EditPlan(width=360, height=640, fps=24, clips=reel, captions=caps, caption_size="large",
                     caption_position="top", grade=Grade(warmth=0.25, saturation=1.4),
                     music=Music(source="song.mp3")), d, m, d / "reel.mp4")
     film = cuts([0, 4, 8, 12])

@@ -62,7 +62,7 @@ def dress(plan: EditPlan, media: dict[str, Media]) -> EditPlan:
     style = plan.transitions if plan.transitions != "auto" else "none"
     for i in range(1, len(on)):
         prev, c = on[i - 1], on[i]
-        shortest = min(prev.end - prev.start, c.end - c.start)
+        shortest = min(prev.seconds(), c.seconds())
         kind = kind_for(style, i, prev, c, photos, shortest)
         seconds = min(LENGTH.get(kind, 0.0), SHARE * shortest)
         if kind != "cut" and seconds >= SHORTEST:
@@ -79,7 +79,7 @@ def punch(plan: EditPlan, on: list[Clip]) -> None:
     strong = beats[beats >= -0.01][::4]
     at = 0.0
     for i, c in enumerate(on):
-        length = c.end - c.start
+        length = c.seconds()
         lead = c.transition_seconds / 2 + 0.2 if c.transition != "cut" else (0.0 if i else 0.2)
         nxt = on[i + 1] if i + 1 < len(on) else None
         tail = (nxt.transition_seconds / 2 if nxt and nxt.transition != "cut" else 0) + PUNCH_SECONDS + 0.05

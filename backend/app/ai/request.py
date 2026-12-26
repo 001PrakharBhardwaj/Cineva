@@ -10,8 +10,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..schema import Aspect, CaptionPosition, CaptionSize, EditPlan, Look, Options, Pace, Preset, TransitionStyle
+from ..schema import Aspect, CaptionPosition, CaptionSize, CaptionStyle, EditPlan, Look, Options, Pace, Preset, TransitionStyle
 from . import presets
+from .speed import FREEZE
 from .titles import TimedText, add_text, clock, extract, set_title
 
 
@@ -32,6 +33,15 @@ class Request(BaseModel):
     open_with_best: bool | None = Field(None, description="Start the video with its strongest shot")
     transitions: TransitionStyle | None = Field(None, description="How shots give way to each other")
     beat_zooms: bool | None = Field(None, description="Quick zooms on strong beats of the music")
+    slow_motion: bool | None = Field(None, description="Slow motion on the best moments")
+    speed_ramps: bool | None = Field(None, description="Shots that rush in and slow down onto the cut")
+    freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
+    speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
+    caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
+                                               "time; word = one word at a time")
+    sound_effects: bool | None = Field(None, description="Whooshes on transitions")
+    clean_sound: bool | None = Field(None, description="Take background noise, hiss and hum out")
+    steady: bool | None = Field(None, description="Steady shaky footage")
     title: str | None = Field(None, max_length=80, description="Opening title, exactly as written")
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80, description="Words shown at the end")
@@ -55,14 +65,12 @@ LOOKS: list[tuple[Look, str]] = [
     ("bright", r"\bbright|\bairy\b|light and airy|sunny look"),
 ]
 NOT_YET = [  # things people ask for that the editor cannot do yet, and how to say so
-    (r"slow[\s-]*mo(tion)?", "slow motion"),
-    (r"speed(ed)? up|time[\s-]*lapse|fast[\s-]*forward|\bspeed ramp", "speed changes"),
-    (r"\breverse\b|\brewind\b", "playing clips backwards"),
+    (r"time[\s-]*lapse|fast[\s-]*forward", "time-lapses"),
+    (r"\breverse\b|\brewind\b|\bplay\w* (it |them |the \w+ )?backwards?\b", "playing clips backwards"),
     (r"\b(glitch|spin|3d|cube|page[\s-]?turn|morph|flash|light[\s-]?leak) transitions?",
      "that kind of transition (dissolves, fades through black, slides, wipes, zooms and whips are available)"),
     (r"\blogo\b|watermark", "logos and watermarks"),
     (r"stickers?|emojis?|\bgifs?\b", "stickers and emoji"),
-    (r"sound effects?|\bsfx\b|whoosh", "sound effects"),
     (r"voice[\s-]*over|narrat", "voice-over"),
     (r"(landscape|sunset|beach|mountain|food|people|crowd|sky|city|car|dog|cat|water)s? (shots?|scenes?|clips?|views?)",
      "choosing shots by what is in them (the editor judges sharpness, light and steadiness, not content)"),
@@ -150,10 +158,54 @@ def rules_request(prompt: str) -> Request:
         r.keep_sound = True
     if said(t, r"(start|open|begin)\w* with (the|my|our)? ?(best|strongest|most \w+)|best (shot|moment|part|clip) first|\bhook\b|strong (opening|start)"):
         r.open_with_best = True
+    speeds(t, r, no)
     for pattern, what in NOT_YET:
         if said(t, pattern) and what not in r.unsupported:
             r.unsupported.append(what)
     return r
+
+
+def speeds(t: str, r: Request, no: str) -> None:
+    """Speed, caption style and sound: the settings added after the first release of the request reader."""
+    not_ = r"\b(no|without|remove|drop|stop|turn off|take out|lose|don't( add| want| use| do)?|skip|less)( the| any)? "
+    if said(t, not_ + r"slow[\s-]*mo"):
+        r.slow_motion = False
+    elif said(t, r"slow[\s-]*mo(tion)?\b|\bslowed[\s-]down (moments?|shots?|parts?)"):
+        r.slow_motion = True
+    if said(t, not_ + r"(speed[\s-]*)?ramps?\b"):
+        r.speed_ramps = False
+    elif said(t, r"\bspeed[\s-]*ramp|\bramp(ed|ing|s)?( the)? speed|\bvelocity( edit)?"):
+        r.speed_ramps = True
+    if said(t, not_ + r"freeze"):
+        r.freeze_end = False
+    elif said(t, r"\bfreeze[\s-]*frame|\bfreeze (on |at )?the (end|last)|\b(end|finish) on a (still|freeze)|\bfreeze (it|the video) at the end"):
+        r.freeze_end = True
+    m = re.search(r"\b(\d(?:\.\d+)?)\s*x\b(?! ?\d)", t)
+    if m and said(t, r"\b(speed|play|faster|slower|playback)\b|\b\d(\.\d+)?\s*x speed"):
+        r.speed = min(2.0, max(0.5, float(m.group(1))))
+    elif said(t, r"\b(normal|original|regular|real[\s-]time) speed\b"):
+        r.speed = 1.0
+    elif said(t, r"\bspeed (it |the video |everything |the talking |him |her |me )?up\b|\bplay (it |the video )?faster\b"):
+        r.speed = 1.25
+    if said(t, r"\bone word at a time|\bsingle[\s-]word (captions?|subtitles?)|(?<!by )\bword captions?\b"):
+        r.caption_style = "word"
+    elif said(t, r"\bword[\s-]by[\s-]word|\b(pop|popping|animated|bouncy|dynamic|tiktok|reels?|shorts|hormozi|karaoke)"
+                 r"[\s-]*(style )?(captions?|subtitles?|subs)\b|\b(captions?|subtitles?) that pop"):
+        r.caption_style = "pop"
+    elif said(t, r"\b(classic|normal|plain|regular|full[\s-]sentence|simple|sentence) (captions?|subtitles?)"):
+        r.caption_style = "line"
+    if said(t, not_ + r"(sound effects?|sfx|whoosh)"):
+        r.sound_effects = False
+    elif said(t, r"\bsound effects?|\bsfx\b|\bwhoosh"):
+        r.sound_effects = True
+    if said(t, r"\b(remove|reduce|clean( up)?|cut( out)?|get rid of|fix|lose|less|take out|filter( out)?|kill)( the| any)? "
+               r"(background |wind |room |fan |traffic )?(noise|hiss|hum|buzz(ing)?|static)\b|\bnoise (removal|reduction|"
+               r"cancel\w*)|\bclean(er)? (up )?(the )?(sound|audio|voice)|\bdenois|\bcrisp(er)? (audio|sound|voice)"):
+        r.clean_sound = True
+    if said(t, r"\b(don't|do not|no) (stabili[sz]|steady)"):
+        r.steady = False
+    elif said(t, r"\bstabili[sz]|\bsteady|\bsteadier|\bless shaky|\b(fix|remove|reduce|smooth( out)?)( the)? (camera )?shak"):
+        r.steady = True
 
 
 def transitions(t: str) -> TransitionStyle | None:
@@ -197,7 +249,10 @@ def apply(r: Request, o: Options) -> Options:
     changes = {k: v for k, v in {"pace": r.pace, "aspect": r.aspect, "captions": r.captions, "zooms": r.zooms,
                                  "remove_fillers": r.remove_fillers, "keep_sound": r.keep_sound,
                                  "open_with_best": r.open_with_best, "transitions": r.transitions,
-                                 "beat_zooms": r.beat_zooms}.items()
+                                 "beat_zooms": r.beat_zooms, "slow_motion": r.slow_motion,
+                                 "speed_ramps": r.speed_ramps, "caption_style": r.caption_style,
+                                 "sound_effects": r.sound_effects, "clean_sound": r.clean_sound,
+                                 "steady": r.steady}.items()
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
@@ -222,6 +277,12 @@ def finish(plan: EditPlan, r: Request) -> EditPlan:
         set_title(plan, "ending", r.end_text)
     for x in r.texts:
         add_text(plan, x.text, x.at)
+    on = [c for c in plan.clips if c.enabled]
+    if r.freeze_end and on:
+        on[-1].hold = FREEZE
+    if r.speed and r.speed != 1:
+        for c in plan.clips:
+            c.speed, c.speed_to = r.speed, None
     return plan
 
 
@@ -238,14 +299,22 @@ def fit(r: Request, mode: Literal["talking", "montage"], length: bool = True) ->
             if getattr(r, k) is None and (length or k != "length"):
                 setattr(r, k, v)
     if mode == "montage":
-        if r.captions:
+        if r.captions or r.caption_style:
             r.unsupported.append("captions in montages")
-        r.captions = r.caption_size = r.caption_position = r.remove_fillers = None
+        if r.speed and r.speed != 1 and r.pace is None:
+            r.pace = "fast" if r.speed > 1 else "relaxed"  # a montage is cut to the music: quicker cuts, not faster footage
+        r.captions = r.caption_size = r.caption_position = r.remove_fillers = r.caption_style = r.speed = None
     else:
+        if r.slow_motion or r.speed_ramps:
+            r.unsupported.append("slow motion and speed ramps in a talking video (they would slow the voice down: "
+                                 "ask for it to play faster or slower instead)")
+        if r.sound_effects:
+            r.unsupported.append("sound effects in a talking video (they go on moving transitions, which it has none of)")
+        r.slow_motion = r.speed_ramps = r.sound_effects = None
         if r.open_with_best:
             r.unsupported.append("moving the best moment of a talking video to the start")
         if r.keep_sound is False:
-            r.unsupported.append("music under a talking video")
+            r.unsupported.append("muting the voice of a talking video")
         if r.beat_zooms:
             r.unsupported.append("zooms on the beat in a talking video (it has no music)")
         r.open_with_best = r.keep_sound = r.beat_zooms = None
@@ -281,6 +350,23 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append(TRANSITION_NAMES[r.transitions])
     if r.beat_zooms is not None:
         parts.append("zooms on the beat" if r.beat_zooms else "no zooms on the beat")
+    if r.slow_motion is not None:
+        parts.append("slow motion on the best moments" if r.slow_motion else "no slow motion")
+    if r.speed_ramps is not None:
+        parts.append("speed ramps" if r.speed_ramps else "no speed ramps")
+    if r.freeze_end:
+        parts.append("a freeze frame at the end")
+    if r.speed:
+        parts.append("normal speed" if r.speed == 1 else f"played at {r.speed:g}× speed")
+    if r.caption_style:
+        parts.append({"line": "whole-sentence captions", "pop": "pop-up captions, a few words at a time",
+                      "word": "captions one word at a time"}[r.caption_style])
+    if r.sound_effects is not None:
+        parts.append("sound effects" if r.sound_effects else "no sound effects")
+    if r.clean_sound:
+        parts.append("background noise taken out")
+    if r.steady is not None:
+        parts.append("shaky shots steadied" if r.steady else "no steadying")
     if r.title:
         parts.append(f"the title “{r.title}”" + (f" with “{r.subtitle}” under it" if r.subtitle else ""))
     if r.end_text:

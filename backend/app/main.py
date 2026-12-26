@@ -173,6 +173,10 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
             raise HTTPException(422, "Choose a video")
         if len(uploads) > MAX_TALKS:
             raise HTTPException(422, f"Choose at most {MAX_TALKS} talking videos")
+        if music is not None and not music.filename:
+            music = None
+        if music is not None and ext_of(music) not in MUSIC_TYPES:
+            raise HTTPException(415, f"Please choose a music file ({', '.join(sorted(MUSIC_TYPES))})")
         wrong = [f.filename for f in uploads if ext_of(f) not in VIDEO_TYPES]
         if wrong:
             raise HTTPException(415, f"{Path(wrong[0]).name} is not a video. Please choose video files "
@@ -195,7 +199,7 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
     folder = config.PROJECTS / id
     folder.mkdir()
     try:
-        if opts.mode == "talking" and len(uploads) == 1:
+        if opts.mode == "talking" and len(uploads) == 1 and music is None:
             one = uploads[0]
             name, source, listed = Path(one.filename or "video").name, "source" + ext_of(one), None
             save(one, folder / source)
@@ -204,7 +208,11 @@ def create_project(file: UploadFile | None = File(None), files: list[UploadFile]
             for i, f in enumerate(uploads, 1):
                 save(f, folder / f"{i:02}{ext_of(f)}")
                 listed.append({"file": f"{i:02}{ext_of(f)}", "name": Path(f.filename).name, "kind": "video"})
-            name, source = f"{Path(listed[0]['name']).stem} + {len(uploads) - 1} more", listed[0]["file"]
+            first = Path(listed[0]["name"]).stem
+            name, source = first if len(uploads) == 1 else f"{first} + {len(uploads) - 1} more", listed[0]["file"]
+            if music is not None:  # a song under the talking
+                save(music, folder / ("music" + ext_of(music)))
+                listed.append({"file": "music" + ext_of(music), "name": Path(music.filename).name, "kind": "music"})
         else:
             listed = []
             for i, f in enumerate(uploads, 1):

@@ -96,7 +96,7 @@ def test_promos_open_and_close_on_the_strongest_shots():
     assert promo.clips[0].source == "b.mp4" and plain.clips[0].source == "b.mp4"
     assert promo.clips[-1].source in ("b.mp4", "d.mp4") and plain.clips[-1].source == "e.mp4"
     assert any("next strongest" in n for n in promo.notes)
-    lengths = lambda p: sorted(round(c.end - c.start, 3) for c in p.clips)
+    lengths = lambda p: sorted(round(c.seconds(), 3) for c in p.clips)
     assert lengths(promo) == lengths(plain)  # only the order changed, so every cut is still on a beat
     validate_plan(promo, {a.source: a.media for a in items} | {s.source: s.media})
 

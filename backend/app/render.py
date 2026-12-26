@@ -158,14 +158,13 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
     f.append(f"framerate=fps={p.fps}" if m.kind == "video" and m.fps * slow < p.fps * 0.9 else f"fps={p.fps}")
     if pad:
         f.append(f"tpad=start_mode=clone:start={pad}")
-    xs = f"{int(x)}"
-    ys = f"{int(y)}"
+    xs, ys = f"{int(x)}", f"{int(y)}"
     if c.path and timing is not None and m.kind == "video":
         # Follow the face: the crop moves between the points where it was found.
         pts = smooth_path(c.path)
         shift = pad / p.fps
-        xs = path_expr([(shift + timing.piece_time(t), px * m.width - cw / 2) for t, px, _ in pts], 0, m.width - cw)
-        ys = path_expr([(shift + timing.piece_time(t), py * m.height - ch * 0.42) for t, _, py in pts], 0, m.height - ch)
+        xs = "'" + path_expr([(shift + timing.piece_time(t), px * m.width - cw / 2) for t, px, _ in pts], 0, m.width - cw) + "'"
+        ys = "'" + path_expr([(shift + timing.piece_time(t), py * m.height - ch * 0.42) for t, _, py in pts], 0, m.height - ch) + "'"
     f.append(f"crop={even(cw)}:{even(ch)}:{xs}:{ys}")
     if still:
         f.append(f"scale={W}:{H}:flags=bicubic:out_range=tv")
@@ -243,6 +242,15 @@ def escape(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
+def caption_px(p: EditPlan) -> int:
+    short, tall = min(p.width, p.height), p.height > p.width
+    return round(short * (0.085 if tall else 0.065) * CAPTION_SCALE[p.caption_size])
+
+
+POP_WORDS, POP_LETTERS = 3, 16  # a "pop" caption shows at most this many words, or letters
+HIGHLIGHT, STRONG = r"\1c&H4DD2FF&", r"\1c&H66FF7A&"  # the spoken word: yellow, or green in a highlight
+
+
 def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
     """Place each caption on the output timeline, with the spoken word lit up."""
     spans, at = [], 0.0
@@ -257,16 +265,18 @@ def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
             mid = (w.start + w.end) / 2
             for c, offset in spans:
                 if c.source == cap.source and c.start <= mid <= c.end:
-                    words.append((offset + max(w.start, c.start) - c.start, offset + min(w.end, c.end) - c.start, w.text))
+                    words.append((offset + c.out_at(max(w.start, c.start)), offset + c.out_at(min(w.end, c.end)), w.text))
                     break
         if words:
             shown.append((sorted(words, key=lambda x: x[0]), cap.highlight))
     shown.sort(key=lambda s: s[0][0][0])
+    if p.caption_style != "line":
+        return pop_lines(p, shown, total)
     out = []
     for i, (words, strong) in enumerate(shown):
         limit = shown[i + 1][0][0][0] if i + 1 < len(shown) else total
         last = min(words[-1][1] + 0.35, limit)
-        colour = r"\1c&H4DD2FF&" if not strong else r"\1c&H66FF7A&"
+        colour = STRONG if strong else HIGHLIGHT
         for j, (s, _, _) in enumerate(words):
             e = words[j + 1][0] if j + 1 < len(words) else last
             if e - s < 0.01:
@@ -274,6 +284,42 @@ def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
             text = " ".join(f"{{{colour}}}{escape(t)}{{\\r}}" if k == j else escape(t)
                             for k, (_, _, t) in enumerate(words))
             out.append((s, e, text))
+    return out
+
+
+def pop_lines(p: EditPlan, shown, total: float) -> list[tuple[float, float, str]]:
+    """Captions a few words at a time ("pop") or one word at a time ("word"), big and in capitals. Each group
+    pops in as its first word is said, and the spoken word is lit up."""
+    one = p.caption_style == "word"
+    size = round(caption_px(p) * (1.45 if one else 1.2))
+    # Capitals in Arial bold are about 0.7 of their height wide: a group fits on one line of the picture.
+    letters = min(POP_LETTERS, max(7, int(p.width * 0.86 / (size * 0.7))))
+    groups = []  # (words, strong, end of the caption)
+    for i, (words, strong) in enumerate(shown):
+        limit = shown[i + 1][0][0][0] if i + 1 < len(shown) else total
+        group = []
+        for w in words:
+            used = sum(len(t) + 1 for _, _, t in group) + len(w[2])
+            if group and (one or len(group) >= POP_WORDS or used > letters or w[0] - group[-1][1] > 0.6):
+                groups.append((group, strong, limit))
+                group = []
+            group.append(w)
+        if group:
+            groups.append((group, strong, limit))
+    out = []
+    for g, (words, strong, limit) in enumerate(groups):
+        nxt = groups[g + 1][0][0][0] if g + 1 < len(groups) else total
+        end = min(words[-1][1] + 0.35, limit, nxt)
+        colour = STRONG if strong else HIGHLIGHT
+        style = rf"\fs{size}\b1\bord{size * 0.08:.1f}\shad{size * 0.04:.1f}"
+        for j, (s, _, _) in enumerate(words):
+            e = words[j + 1][0] if j + 1 < len(words) else end
+            if e - s < 0.01:
+                continue
+            pop = r"\fscx72\fscy72\t(0,90,\fscx106\fscy106)\t(90,150,\fscx100\fscy100)" if j == 0 else ""
+            text = " ".join(f"{{{colour}}}{escape(t.upper())}{{\\1c&HFFFFFF&}}" if k == j else escape(t.upper())
+                            for k, (_, _, t) in enumerate(words))
+            out.append((s, e, "{" + style + pop + "}" + text))
     return out
 
 
@@ -317,8 +363,8 @@ def title_lines(p: EditPlan) -> list[tuple[float, float, str]]:
 
 def write_captions(p: EditPlan, path: Path) -> bool:
     """The captions and titles, as one file for the renderer. False when there is nothing to show."""
-    short, tall = min(p.width, p.height), p.height > p.width
-    size = round(short * (0.085 if tall else 0.065) * CAPTION_SCALE[p.caption_size])
+    tall = p.height > p.width
+    size = caption_px(p)
     # ASS alignment: 2 is bottom centre, 5 middle, 8 top. Vertical videos keep clear of the app buttons.
     align = {"bottom": 2, "middle": 5, "top": 8}[p.caption_position]
     margin = round(p.height * ((0.24 if tall else 0.07) if align == 2 else (0.14 if tall else 0.07) if align == 8 else 0))
@@ -347,7 +393,9 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 
 def piece_name(c: Clip, m: Media, p: EditPlan, head: int, tail: int) -> str:
     """A name that changes whenever anything that shapes this clip's rendered piece changes."""
-    clip = c.model_dump(exclude={"id", "enabled", "kind", "transition", "transition_seconds"})
+    clip = c.model_dump(mode="json", exclude={"id", "enabled", "kind", "transition", "transition_seconds"})
+    # 0 and 0.0 are the same setting: numbers are written one way, so a saved plan names the same piece.
+    clip = json.loads(json.dumps(clip), parse_int=float)
     what = {"v": CACHE_VERSION, "clip": clip, "media": m.model_dump(), "size": [p.width, p.height, p.fps],
             "handles": [head, tail]}
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + ".mkv"
@@ -373,6 +421,75 @@ def join(clips: list[Clip], names: list[str], heads: list[int], tails: list[int]
     graph.append(f"{acc}null[joined]")
     graph.append("".join(f"[{i}:a]" for i in range(len(clips))) + f"concat=n={len(clips)}:v=0:a=1[sound]")
     return args, graph
+
+
+def speaks(p: EditPlan, media: dict[str, Media]) -> bool:
+    """Whether someone talks in the video: it has words, and their sound is heard."""
+    return bool(p.captions) and any(c.enabled and c.volume >= 0.5 and media[c.source].has_audio for c in p.clips)
+
+
+WHOOSHED = {"whip", "zoom", "slide", "wipe"}  # transitions that move, and so sound like something
+
+
+def effect_moments(p: EditPlan, clips: list[Clip]) -> list[tuple[float, str]]:
+    """When each sound effect lands, in seconds of the finished video: a whoosh on every moving transition and
+    into every speed ramp, a soft thump on every beat zoom."""
+    out, at = [], 0.0
+    for i, c in enumerate(clips):
+        if i and (c.transition in WHOOSHED or c.speed_to):
+            out.append((at, "whoosh"))
+        out += [(at + t, "hit") for t in c.punches]
+        at += frames_of(c, p.fps) / p.fps
+    return sorted(out)[:200]
+
+
+def whoosh(rate: int = AUDIO_RATE):
+    """Air rushing past: noise whose pitch sweeps up and back down, loudest at 0.38 seconds."""
+    import numpy as np
+    n = int(0.6 * rate)
+    t = np.arange(n) / rate
+    noise = np.random.default_rng(7).standard_normal(n)
+    cutoff = 500 + 3500 * np.exp(-((t - 0.38) / 0.12) ** 2)  # Hz, highest at the peak
+    k = 1 - np.exp(-2 * np.pi * cutoff / rate)
+    from scipy.signal import lfilter
+    band, z = np.empty(n), np.zeros(1)
+    for i in range(0, n, 128):  # a lowpass whose cutoff moves (in short steps), less a slower one: a sweeping band
+        g = k[i]
+        band[i:i + 128], z = lfilter([g], [1, g - 1], noise[i:i + 128], zi=z)
+    band -= np.convolve(band, np.ones(40) / 40, mode="same")
+    env = np.where(t < 0.38, (t / 0.38) ** 2.5, np.exp(-(t - 0.38) / 0.07))
+    out = band * env
+    return 0.35 * out / (np.abs(out).max() + 1e-9)
+
+
+def hit(rate: int = AUDIO_RATE):
+    """A soft low thump, like a bass drum heard from the next room."""
+    import numpy as np
+    n = int(0.3 * rate)
+    t = np.arange(n) / rate
+    pitch = 45 + 50 * np.exp(-t / 0.03)
+    wave = np.sin(2 * np.pi * np.cumsum(pitch) / rate) * np.exp(-t / 0.08)
+    return 0.3 * wave
+
+
+def write_effects(path: Path, moments: list[tuple[float, str]], total: float) -> None:
+    """One sound track holding every effect at its moment, so the mix needs only one more input."""
+    import wave as wav
+    import numpy as np
+    track = np.zeros(int((total + 1) * AUDIO_RATE))
+    sounds = {"whoosh": (whoosh(), 0.38), "hit": (hit(), 0.0)}
+    for t, kind in moments:
+        sound, peak = sounds[kind]
+        start = int((t - peak) * AUDIO_RATE)
+        a, b = max(0, start), min(len(track), start + len(sound))
+        if b > a:
+            track[a:b] += sound[a - start:b - start]
+    pcm = (np.clip(track, -1, 1) * 32767).astype("<i2")
+    with wav.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(AUDIO_RATE)
+        f.writeframes(pcm.tobytes())
 
 
 def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progress=lambda f: None,
@@ -421,7 +538,6 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         else:  # only cuts: the pieces simply follow each other
             (work / "list.txt").write_text("".join(f"file '../pieces/{n}'\n" for n in names))
             args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], ["[0:v]null[joined]", "[0:a]anull[sound]"]
-        song = len(args) // 2 if any(half) else 1  # the input number the song will have
         short, preset, crf, audio_rate = QUALITY[quality]
         picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
         if write_captions(p, work / "captions.ass"):  # captions and titles go on after the look, so they keep their colours
@@ -431,15 +547,34 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             picture.append(f"scale={even(p.width * k)}:{even(p.height * k)}:flags=bicubic")
         graph.append("[joined]" + ",".join([*picture, "format=yuv420p"]) + "[v]")
         sound = "[sound]"
+        if p.clean_sound:
+            # Rumble and hum below the voice go, then steady hiss, learnt from the recording as it plays.
+            graph.append("[sound]highpass=f=75,afftdn=nr=14:nf=-42:tn=1[clean]")
+            sound = "[clean]"
         if p.music:
             # The song is cut to the video's length and fades out with it; the clips' sound plays under it.
+            song = args.count("-i")
             args += ["-ss", f"{p.music.start:.3f}", "-i", folder / p.music.source]
             fade = min(MUSIC_FADE, total / 3)
             graph.append(f"[{song}:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,apad,atrim=0:{total:.4f},"
                          f"volume={p.music.volume:.3f},afade=t=out:st={total - fade:.4f}:d={fade:.4f}[m]")
-            graph.append("[sound][m]amix=inputs=2:duration=first:normalize=0[mix]")
+            if p.duck and speaks(p, media):
+                # The song dips while someone talks and comes back up in the pauses.
+                graph.append(f"{sound}asplit=2[voice][key]")
+                graph.append("[m][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[ducked]")
+                graph.append("[voice][ducked]amix=inputs=2:duration=first:normalize=0[mix]")
+            else:
+                graph.append(f"{sound}[m]amix=inputs=2:duration=first:normalize=0[mix]")
             sound = "[mix]"
-        if p.music or any(media[c.source].has_audio and c.volume > 0 for c in clips):
+        if p.sound_effects:
+            moments = effect_moments(p, clips)
+            if moments:
+                write_effects(work / "effects.wav", moments, total)
+                fx = args.count("-i")
+                args += ["-i", "effects.wav"]
+                graph.append(f"{sound}[{fx}:a]amix=inputs=2:duration=first:normalize=0[withfx]")
+                sound = "[withfx]"
+        if p.music or p.sound_effects or any(media[c.source].has_audio and c.volume > 0 for c in clips):
             graph.append(f"{sound}loudnorm=I=-16:TP=-1.5:LRA=11,aresample={AUDIO_RATE}[a]")
         else:
             graph.append(f"{sound}anull[a]")

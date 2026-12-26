@@ -6,6 +6,7 @@ import numpy as np
 from ..schema import Caption, Clip, EditPlan, Options, Word, Zoom
 from ..validate import MIN_CLIP
 from .base import Analysis
+from .speed import track
 
 PACE = {  # shortest pause to cut, and breathing room left on each side of speech
     "relaxed": (0.9, 0.25),
@@ -137,6 +138,7 @@ def group_captions(words: list[Word], source: str, wide: bool) -> list[Caption]:
         else:
             g.append(w)
     return [Caption(id=f"t{i + 1}", source=source, words=g) for i, g in enumerate(groups)]
+
 
 
 def focus(a: Analysis, s: float, e: float) -> tuple[float, float]:
@@ -272,7 +274,8 @@ class RulesProvider:
             if k == "keep" and e - s >= 1.2:  # alternate, but never flicker on very short parts
                 close = not close
             clips.append(Clip(id=f"c{i + 1}", source=a.source, start=round(s, 3), end=round(e, 3), kind=k,
-                              enabled=k == "keep", zoom=Zoom(start=level, end=level), focus_x=x, focus_y=y))
+                              enabled=k == "keep", zoom=Zoom(start=level, end=level), focus_x=x, focus_y=y,
+                              path=track(a.frames, s, e) if e - s >= 2.5 else []))
         return EditPlan(width=w, height=h, fps=max(24, min(30, round(a.media.fps))), show_captions=o.captions,
                         clips=clips, captions=group_captions(snap_words(a.words, parts, o.remove_fillers),
                                                              a.source, w > h), notes=notes(a))

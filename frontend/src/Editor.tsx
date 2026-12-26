@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
-  api, LETTERING, LOOKS, TRANSITIONS, size, type Title, type TitleStyle, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
+  api, CAPTION_STYLES, LETTERING, LOOKS, TRANSITIONS, seconds, size, type CaptionStyle, type Title, type TitleStyle, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
   type Shape, type TransitionStyle,
 } from './api'
 
@@ -81,7 +81,7 @@ type Original = { file: string; t: number }
 function spans(plan: Plan) {
   let at = 0
   return plan.clips.filter((c) => c.enabled).map((c) => {
-    const length = Math.max(1, Math.round((c.end - c.start) * plan.fps)) / plan.fps
+    const length = Math.max(1, Math.round(seconds(c) * plan.fps)) / plan.fps
     const span = { id: c.id, start: at, end: at + length }
     at += length
     return span
@@ -283,15 +283,23 @@ export function Editor({ project, refresh, close }: Props) {
   }
   const setCaption = (c: Caption, next: Caption) =>
     setPlan({ ...plan!, captions: plan!.captions.map((x) => (x.id === c.id ? next : x)) })
-  const kept = plan?.clips.filter((c) => c.enabled).reduce((n, c) => n + c.end - c.start, 0) ?? 0
+  const kept = plan?.clips.filter((c) => c.enabled).reduce((n, c) => n + seconds(c), 0) ?? 0
   const sourceUrl = (file: string) =>
     several ? `/api/projects/${id}/files/${encodeURIComponent(file)}` : `/api/projects/${id}/source.video`
   const isPhoto = (c: Clip) => project.files?.find((f) => f.file === c.source)?.kind === 'photo'
 
   function music(on: boolean) {
+    if (!montage) return setPlan({ ...plan!, music: on ? song! : null })  // the voice stays as it is
     const level = on ? UNDER_MUSIC : 1
     setPlan({ ...plan!, music: on ? song! : null, clips: plan!.clips.map((c) => (isPhoto(c) ? c : { ...c, volume: level })) })
   }
+  /** Speed changes keep a shot's length in the video, so the beat holds: the editor works out the footage. */
+  function speedOf(i: number, how: string) {
+    const what = { slow: `slow motion on shot ${i + 1}`, ramp: `speed ramp on shot ${i + 1}`, normal: `normal speed for shot ${i + 1}` }[how]
+    if (what) act(() => api.revise(id, what))
+  }
+  const speedName = (c: Clip) => (c.speed_to ? 'ramp' : c.speed < 1 ? 'slow' : 'normal')
+  const talkSpeed = plan?.clips[0]?.speed ?? 1
 
   return (
     <>
@@ -411,10 +419,29 @@ export function Editor({ project, refresh, close }: Props) {
                   </label>
                 )
               ) : (
-                <label className="check">
-                  <input type="checkbox" checked={plan.show_captions} onChange={(e) => setPlan({ ...plan, show_captions: e.target.checked })} />
-                  Show captions
-                </label>
+                <>
+                  <label className="check">
+                    <input type="checkbox" checked={plan.show_captions} onChange={(e) => setPlan({ ...plan, show_captions: e.target.checked })} />
+                    Show captions
+                  </label>
+                  {song && (
+                    <label className="check">
+                      <input type="checkbox" checked={!!plan.music} onChange={(e) => music(e.target.checked)} />
+                      Music: {names[song.source]}
+                    </label>
+                  )}
+                  <label className="inline">Speed
+                    <select value={talkSpeed} onChange={(e) => setPlan({ ...plan, clips: plan.clips.map((c) => ({ ...c, speed: Number(e.target.value), speed_to: null })) })}>
+                      {[1, 1.1, 1.25, 1.5, 2].includes(talkSpeed) ? null : <option value={talkSpeed}>{talkSpeed}×</option>}
+                      <option value={1}>Normal</option><option value={1.1}>1.1×</option><option value={1.25}>1.25×</option>
+                      <option value={1.5}>1.5×</option><option value={2}>2×</option>
+                    </select>
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={plan.clean_sound} onChange={(e) => setPlan({ ...plan, clean_sound: e.target.checked })} />
+                    Take out background noise
+                  </label>
+                </>
               )}
               <label className="inline">Look
                 <select value={plan.look} onChange={(e) => setPlan({ ...plan, look: e.target.value as Look })}>
@@ -433,6 +460,12 @@ export function Editor({ project, refresh, close }: Props) {
                   Zooms on the beat
                 </label>
               )}
+              {montage && (
+                <label className="check">
+                  <input type="checkbox" checked={plan.sound_effects} onChange={(e) => setPlan({ ...plan, sound_effects: e.target.checked })} />
+                  Whooshes
+                </label>
+              )}
               {!montage && plan.show_captions && (
                 <>
                   <label className="inline">Captions
@@ -442,6 +475,9 @@ export function Editor({ project, refresh, close }: Props) {
                   </label>
                   <select aria-label="Caption position" value={plan.caption_position} onChange={(e) => setPlan({ ...plan, caption_position: e.target.value as Plan['caption_position'] })}>
                     <option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option>
+                  </select>
+                  <select aria-label="Caption style" value={plan.caption_style} onChange={(e) => setPlan({ ...plan, caption_style: e.target.value as CaptionStyle })}>
+                    {CAPTION_STYLES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
                   </select>
                 </>
               )}
@@ -467,8 +503,24 @@ export function Editor({ project, refresh, close }: Props) {
                       <div className="about">
                         <span className="name">{names[c.source] ?? c.source}</span>
                         <small>
-                          {isPhoto(c) ? `Photo, ${(c.end - c.start).toFixed(1)}s` : `${time(c.start)} to ${time(c.end)}, ${(c.end - c.start).toFixed(1)}s`}
+                          {isPhoto(c) ? `Photo, ${seconds(c).toFixed(1)}s` : `${time(c.start)} to ${time(c.end)}, ${seconds(c).toFixed(1)}s`}
+                          {c.hold > 0 && `, last frame held ${c.hold}s`}
                         </small>
+                        {!isPhoto(c) && (
+                          <span className="shot-tools">
+                            <select aria-label={`Speed of shot ${i + 1}`} value={speedName(c)} disabled={!!changed || !c.enabled}
+                              title={changed ? 'Update the video first' : 'The shot keeps its length, so the cuts stay on the beat'}
+                              onChange={(e) => speedOf(i, e.target.value)}>
+                              <option value="normal">Normal speed</option>
+                              <option value="slow">Slow motion</option>
+                              <option value="ramp">Speed ramp</option>
+                            </select>
+                            <label className="check">
+                              <input type="checkbox" checked={c.steady} onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, steady: e.target.checked } : x)))} />
+                              Steady
+                            </label>
+                          </span>
+                        )}
                       </div>
                       <button aria-label={`Move shot ${i + 1} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                       <button aria-label={`Move shot ${i + 1} later`} disabled={i === plan.clips.length - 1} onClick={() => move(i, 1)}>↓</button>
@@ -491,7 +543,7 @@ export function Editor({ project, refresh, close }: Props) {
                         <input type="checkbox" checked={c.enabled} aria-label={`Keep ${time(c.start)} to ${time(c.end)}`} onChange={(e) => setClip(c, e.target.checked)} />
                         <button className="time" title="Play this part of the original" onClick={() => playFrom(c.source, c.start)}>{time(c.start)}</button>
                         <div>
-                          {captions.length === 0 && <em>{what}, {(c.end - c.start).toFixed(1)}s</em>}
+                          {captions.length === 0 && <em>{what}, {seconds(c).toFixed(1)}s</em>}
                           {captions.map((x) => (
                             <input
                               key={x.id + text(x)} className="caption" defaultValue={text(x)} aria-label="Caption" maxLength={200}

@@ -17,7 +17,7 @@ from .ai.titles import set_title
 from .ai.transitions import choose, dress
 from .ffmpeg import FFmpegError, Stopped
 from .render import render
-from .schema import EditPlan, Media, Options
+from .schema import EditPlan, Media, Music, Options
 from .validate import validate_plan
 
 log = logging.getLogger(__name__)
@@ -119,6 +119,9 @@ def analyse_montage(folder: Path, files: list[dict], stage=lambda name, f: None)
         shutil.rmtree(work, ignore_errors=True)
 
 
+TALK_MUSIC = 0.35  # a song under a talking video plays at this level
+
+
 def analyse_talks(folder: Path, files: list[dict], o: Options, stage) -> list[Analysis]:
     """Look at and listen to every talking video, one after another."""
     items = []
@@ -169,6 +172,15 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
         plan = finish(plan, r)
         plan.notes = describe(r, o.mode) + plan.notes
     plan.transitions, plan.beat_zooms = choose(o, o.mode, plan.music is not None, len({c.source for c in plan.clips}))
+    talking = o.mode == "talking"
+    if talking and not o.reference:
+        plan.caption_style = o.caption_style or presets.choices(o.preset, "talking").get("caption_style", "line")
+    plan.clean_sound = o.clean_sound if o.clean_sound is not None else talking
+    plan.sound_effects = bool(o.sound_effects if o.sound_effects is not None
+                              else not talking and plan.transitions == "dynamic" and plan.music is not None)
+    if talking and o.steady:
+        for c in plan.clips:
+            c.steady = True
     return dress(plan, found)
 
 
@@ -184,8 +196,12 @@ def _run(id: str, plan_first: bool) -> None:
         with job(id):
             if plan_first and p["files"] and p["options"].get("mode") == "talking":
                 o = Options.model_validate(p["options"])
-                items = analyse_talks(folder, p["files"], o, stage)
+                videos = [f for f in p["files"] if f["kind"] == "video"]
+                song = next((f for f in p["files"] if f["kind"] == "music"), None)
+                items = analyse_talks(folder, videos, o, stage)
                 found = {a.source: a.media for a in items}
+                if song:
+                    found[song["file"]] = media.probe_music(folder / song["file"])
                 db.update(id, media=json.dumps({k: v.model_dump() for k, v in found.items()}))
                 timings["analyse"] = round(time.perf_counter() - t, 1)
                 t = time.perf_counter()
@@ -194,7 +210,9 @@ def _run(id: str, plan_first: bool) -> None:
                 o, request = read(o, provider, stage)
                 keep(id, folder, o, items, None)
                 stage("Planning the edit", 0.52)
-                plan = provider.create_talks_plan(items, o, [f["name"] for f in p["files"]])
+                plan = provider.create_talks_plan(items, o, [f["name"] for f in videos])
+                if song:  # quietly under the voice, and quieter still while someone speaks
+                    plan.music = Music(source=song["file"], volume=TALK_MUSIC)
                 plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o, found)
                 validate_plan(plan, found)
                 number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), found

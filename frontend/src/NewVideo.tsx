@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, LETTERING, LOOKS, TRANSITIONS, type Look, type Options, type Preset, type PresetInfo, type Project, type TitleStyle, type TransitionStyle } from './api'
+import { api, CAPTION_STYLES, LETTERING, LOOKS, TRANSITIONS, type CaptionStyle, type Look, type Options, type Preset, type PresetInfo, type Project, type TitleStyle, type TransitionStyle } from './api'
 
 const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'],
   ['te', 'Telugu'], ['mr', 'Marathi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
@@ -8,9 +8,10 @@ const VISUAL = /\.(mp4|mov|mkv|webm|avi|m4v|jpe?g|png|webp|bmp)$/i
 const SOUND = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i
 const EXAMPLES = {
   talking: ['Under 45 seconds, fast, big captions at the top', 'Keep the ums, warm look, wide for YouTube',
-    'Calm pace, black and white, no zooms'],
+    'Calm pace, black and white, no zooms', 'Pop-up captions, play it at 1.25x, clean up the audio'],
   montage: ['30 seconds, cinematic, start with the best shot', 'Energetic and colourful, 15 seconds, music only',
     'Slow and warm, like old summer memories', 'Fast, zoom transitions, zooms on the beat',
+    'Highlights with slow motion, speed ramps and whooshes',
     'Birthday party, title "Happy birthday!", end with "Love you"'],
 }
 const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
@@ -18,8 +19,15 @@ const isVideo = (f: File) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name)
 // What the form goes back to when a preset is taken off.
 const PLAIN: Partial<Options> = {
   pace: 'normal', transitions: 'auto', look: null, beat_zooms: null, open_with_best: false, keep_sound: true,
-  length: 30, captions: true, caption_size: null, zooms: true, remove_fillers: true,
+  length: 30, captions: true, caption_size: null, zooms: true, remove_fillers: true, caption_style: null,
+  slow_motion: null, speed_ramps: null, steady: null, clean_sound: null, sound_effects: false,
 }
+// Slow motion and speed ramps, as one choice in the form.
+const SPEEDS: [string, string, boolean | null, boolean | null][] = [
+  ['auto', 'Chosen for the kind of video', null, null], ['none', 'None', false, false],
+  ['slow', 'Slow motion on the best moments', true, false], ['ramps', 'Speed ramps', false, true],
+  ['both', 'Slow motion and speed ramps', true, true],
+]
 
 /** A small preview of a chosen file, made in the browser: nothing is sent yet. */
 function Preview({ file }: { file: File }) {
@@ -46,6 +54,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   const [o, setO] = useState<Options>({
     mode: 'talking', aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal',
     language: null, length: 30, keep_sound: true, prompt: null, transitions: 'auto', preset: 'none', look: null,
+    sound_effects: false,
   })
   const montage = o.mode === 'montage'
   useEffect(() => { api.presets().then(setPresets).catch(() => setPresets([])) }, [])
@@ -69,7 +78,10 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
     const all = [...list]
     if (!montage) {
       const videos = all.filter(isVideo)
-      setError(videos.length < all.length ? `${all.length - videos.length} file(s) were not videos, so they were skipped.` : '')
+      const tune = all.find((f) => SOUND.test(f.name))
+      if (tune) setMusic(tune)
+      const skipped = all.length - videos.length - (tune ? 1 : 0)
+      setError(skipped ? `${skipped} file(s) were not videos or music, so they were skipped.` : '')
       setFiles((now) => [...now, ...videos.filter((f) => !now.some((x) => x.name === f.name && x.size === f.size))])
       return
     }
@@ -94,7 +106,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
     setSending(true)
     setError('')
     try {
-      created(montage ? await api.createMontage(files, music, o, reference) : await api.create(files, o, reference))
+      created(montage ? await api.createMontage(files, music, o, reference) : await api.create(files, o, reference, music))
     } catch (e) {
       setError((e as Error).message)
       setSending(false)
@@ -107,7 +119,8 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
     </label>
   )
   const ready = files.length > 0
-  const size = files.reduce((n, f) => n + f.size, 0) + (montage && music ? music.size : 0)
+  const size = files.reduce((n, f) => n + f.size, 0) + (music ? music.size : 0)
+  const speeds = SPEEDS.find(([, , slow, ramps]) => slow === (o.slow_motion ?? null) && ramps === (o.speed_ramps ?? null))?.[0] ?? 'auto'
     + (reference ? reference.size : 0)
 
   return (
@@ -144,7 +157,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
       >
         <input
           key={o.mode} type="file" multiple
-          accept={montage ? 'video/*,image/*,audio/*,.mkv' : 'video/*,.mkv'}
+          accept={montage ? 'video/*,image/*,audio/*,.mkv' : 'video/*,audio/*,.mkv'}
           onChange={(e) => { add(e.target.files); e.target.value = '' }}
         />
         <strong>
@@ -169,18 +182,17 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
           ))}
         </ol>
       )}
-      {montage && (
-        <div className="song">
+      <div className="song">
           <strong>Music</strong>
-          <span className="name">{music ? music.name : 'No song chosen. The clips keep their own sound.'}</span>
+          <span className="name">{music ? music.name : montage ? 'No song chosen. The clips keep their own sound.'
+            : 'Optional: a song to play quietly under the talking. It dips whenever someone speaks.'}</span>
           <label className="button">
             {music ? 'Change' : 'Choose a song'}
             <input type="file" accept="audio/*" hidden onChange={(e) => { if (e.target.files?.[0]) setMusic(e.target.files[0]); e.target.value = '' }} />
           </label>
           {music && <button type="button" onClick={() => setMusic(undefined)}>Remove</button>}
         </div>
-      )}
-      {montage && <p className="hint">Use music you have the right to use. The song is never uploaded anywhere.</p>}
+      {(montage || music) && <p className="hint">Use music you have the right to use. The song is never uploaded anywhere.</p>}
 
       <div className="song">
         <strong>Copy a style</strong>
@@ -206,7 +218,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
             <button key={x} type="button" onClick={() => setO({ ...o, prompt: x })}>{x}</button>
           ))}
         </span>
-        <small>The editor understands the kind of video, length, pace, shape, colour look, captions, zooms, transitions and titles (put the words in quotes). Anything you write here wins over the choices below.</small>
+        <small>The editor understands the kind of video, length, pace, shape, colour look, captions, zooms, transitions, slow motion, speed, sound and titles (put the words in quotes). Anything you write here wins over the choices below.</small>
       </label>
       <fieldset className="titles">
         <legend>Titles (optional)</legend>
@@ -273,6 +285,14 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
                 {TRANSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
               </select>
             </label>
+            <label>Speed effects
+              <select value={speeds} onChange={(e) => {
+                const [, , slow_motion, speed_ramps] = SPEEDS.find(([v]) => v === e.target.value)!
+                setO({ ...o, slow_motion, speed_ramps })
+              }}>
+                {SPEEDS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+              </select>
+            </label>
           </>
         ) : (
           <>
@@ -283,6 +303,14 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
                 <option value="between">A dissolve</option>
                 <option value="none">Straight cuts</option>
                 <option value="fade_black">Fade through black</option>
+              </select>
+            </label>
+          )}
+          {o.captions && (
+            <label>Caption style
+              <select value={o.caption_style ?? chosen?.talking?.caption_style ?? 'line'}
+                onChange={(e) => setO({ ...o, caption_style: e.target.value as CaptionStyle })}>
+                {CAPTION_STYLES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
               </select>
             </label>
           )}
@@ -299,12 +327,24 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
           <>
             {check('zooms', 'Add slow zooms')}
             {music && check('keep_sound', 'Keep the clips’ own sound, quietly, under the song')}
+            <label className="check">
+              <input type="checkbox" checked={o.steady !== false} onChange={(e) => setO({ ...o, steady: e.target.checked ? null : false })} />
+              Steady shaky shots
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={!!o.sound_effects} onChange={(e) => setO({ ...o, sound_effects: e.target.checked })} />
+              Whooshes on moving transitions
+            </label>
           </>
         ) : (
           <>
             {check('captions', 'Add captions')}
             {check('zooms', 'Add zooms')}
             {check('remove_fillers', 'Cut “um” and “uh”')}
+            <label className="check">
+              <input type="checkbox" checked={o.clean_sound !== false} onChange={(e) => setO({ ...o, clean_sound: e.target.checked ? null : false })} />
+              Take out background noise
+            </label>
           </>
         )}
       </div>

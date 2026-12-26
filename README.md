@@ -3,21 +3,25 @@
 Two ways to edit, both automatic:
 
 - **Talking video:** give it a video of someone talking, or several to join in order. It cuts the pauses, keeps the
-  speaker in frame, adds zooms and captions, and dissolves where one recording gives way to the next.
+  speaker in frame (following them if they move), adds zooms and captions, takes out background hiss and hum, and
+  dissolves where one recording gives way to the next. Add a song if you like: it plays quietly under the voice and dips
+  whenever someone speaks.
 - **Montage:** give it videos and photos from a trip or an event, and a song if you like. It picks the best moments, leaves
   out dark, blurry and shaky footage, and cuts the shots on the beat of the song. It adds transitions between shots
   (smooth dissolves for calm edits; a lively mix of cuts, zooms, whips and slides for fast ones) and quick zooms on
-  strong beats. Transitions are centred on the cuts, so the beat timing never shifts.
+  strong beats. Transitions are centred on the cuts, so the beat timing never shifts. It can slow the best moments down,
+  give lively shots a speed ramp (rushing in, then slowing onto the cut), steady hand-held shots and add whooshes on
+  moving transitions. A shot keeps its length in the video whatever its speed, so the cuts stay on the beat.
 
 Pick what kind of video it is, and the editor makes the choices for you:
 
 | Kind | What it does |
 | --- | --- |
-| Travel | Prefers steady, sharp scenery; smooth dissolves, vivid colour, best shot first |
-| Vlog | Talking: fast pace, large captions, dissolves between recordings. Montage: the clips' own sound, a lively mix |
-| Birthday or party | Prefers faces; warm colour, soft dissolves, zooms on the beat, the clips' sound kept |
-| Promo or ad | 15 seconds, fast cuts, lively transitions, bright colour, music only, strongest shots first and last |
-| Highlights | Prefers moments with movement; fast cuts, cinematic colour, strongest shots first and last |
+| Travel | Prefers steady, sharp scenery; slow motion, every shot steadied, smooth dissolves, vivid colour, best shot first |
+| Vlog | Talking: fast pace, large pop-up captions, clean sound, dissolves between recordings. Montage: the clips' own sound, a lively mix |
+| Birthday or party | Prefers faces; slow motion, warm colour, soft dissolves, zooms on the beat, the clips' sound kept |
+| Promo or ad | 15 seconds, fast cuts, speed ramps, whooshes, bright colour, music only, strongest shots first and last |
+| Highlights | Prefers moments with movement; slow motion, speed ramps, whooshes, cinematic colour, strongest shots first and last |
 
 The form fills in its choices, and you can still change any of them. Writing "a promo for my cafe" or "birthday party
 montage" picks the kind too, and "make it a travel video" changes a finished one.
@@ -28,9 +32,14 @@ watching"), and text at any moment. Type them in the form, write them in a reque
 "make the titles elegant", or the **Titles and text** panel in the editor. Text stays with its shot when shots move.
 Lettering comes in three styles (bold, elegant, thin), and each kind of video picks the one that suits it.
 
+Captions come in three styles: the whole sentence with the spoken word lit up, pop-up captions a few big words at a
+time (as on Reels and Shorts), or one word at a time.
+
 For either one you can also describe what you want in your own words, such as "30 seconds, cinematic, start with the
-best shot" or "under a minute, fast, big captions at the top". The editor understands length, pace, shape, colour
-look, captions and zooms, and tells you plainly about anything it can't do yet.
+best shot", "under a minute, fast, big captions at the top", "highlights with slow motion and whooshes" or "play it at
+1.25x, pop captions, clean up the audio". The editor understands length, pace, shape, colour look, captions and their
+style, zooms, transitions, slow motion, speed ramps, freeze frames, playing faster, steadying and sound, and tells you
+plainly about anything it can't do yet.
 
 You can also give it a video whose editing you like. It measures that video's pace, shape, colour, captions, fades and
 whether it cuts on the beat, and edits yours the same way. Only the style is copied: none of the reference's footage
@@ -38,6 +47,7 @@ or music goes into your video. If you also write a request, your words win.
 
 Once a video is made, ask for changes in plain words under the video: "shorten the intro", "replace the last shot",
 "move shot 3 to the start", "cut the part where I say thanks for watching", "make the captions bigger", "music quieter",
+"make shot 2 slow motion", "speed ramp on shot 4", "freeze the last frame", "add sound effects", "play it at 1.5x",
 "make it 20 seconds" or "undo". Only the parts you name change; your own edits stay. The editor lists what it changed
 and what it couldn't do, and every change is a new version you can go back from.
 
@@ -89,6 +99,7 @@ To use another model, set the `EDITOR_OLLAMA_MODEL` environment variable to its 
 | Transitions between shots and zooms on the beat | `backend/app/ai/transitions.py` |
 | Kinds of video (travel, vlog, birthday, promo, highlights) and how each judges a good moment | `backend/app/ai/presets.py` |
 | Titles and text: reading them from requests, placing them on the timeline | `backend/app/ai/titles.py` |
+| Slow motion, speed ramps, freeze frames, steadying, and the crop following a face | `backend/app/ai/speed.py` |
 | Decide the edit, with rules or a local model. Montages: `ai/montage.py`. Written requests: `ai/request.py`. Change requests: `ai/revise.py` | `backend/app/ai/` |
 | Keep the analysis of a project's files, for later changes | `backend/app/saved.py` |
 | How long projects are kept, deleting originals, space used | `backend/app/privacy.py` |
@@ -112,6 +123,15 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - [x] Phase 6: polish: stopping work, closing from the page, version labels, renaming, exports, privacy controls,
   faster changes (still to do: give it to a few testers)
 
+## Beyond the blueprint
+
+- [x] 7.1 Transitions and zooms on the beat
+- [x] 7.2 Kinds of video (travel, vlog, birthday, promo, highlights), and several talking videos joined
+- [x] 7.3 Titles and text
+- [x] 7.4 Speed, sound, captions and framing: slow motion, speed ramps, freeze frames, playing faster, steadying,
+  the crop following a face, pop-up and one-word captions, noise removal, music under a talking video that dips
+  under speech, whooshes and beat thumps made by the editor itself (no sound files are downloaded)
+
 ## Known limits
 
 - The speech model often leaves out "um" and "uh". One it doesn't write down can't be cut automatically.
@@ -123,6 +143,18 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
   so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
 - Montages have no captions, and speech in the clips is not transcribed.
+- Slow motion is smoothest on footage filmed at 50 or 60 frames a second, which slows to half speed. Footage at 30 slows
+  to 0.6 and blends neighbouring frames, which can look a little soft on fast movement. Proper in-between frames
+  (optical flow) would make renders many times slower, so it is not used.
+- A speed-ramped shot plays without its own sound (the song carries it), because sped-up and slowed sound warbles.
+  Slow motion and ramps are for montages; a talking video can only play faster or slower as a whole.
+- Steadying takes an extra pass over each shaky shot and crops in a little. Only shots that move noticeably are steadied,
+  unless you ask for all of them.
+- The crop follows the largest face, sampled twice a second and smoothed. It does not follow a face that turns away,
+  or anything that isn't a face.
+- Noise removal learns the steady background sound (hiss, hum, fans, traffic). It can't take out sudden noises, or
+  other people talking.
+- Pop-up captions are in capitals and don't add emoji: the caption renderer can't draw colour emoji.
 - Written requests: fixed rules read clear words (lengths, "warm", "no captions"). The local model only adds a pace and
   a colour look from a mood or occasion ("a gym edit", "like an old movie"). Requests about what is *in* the shots
   ("start with the beach") can't be followed yet.

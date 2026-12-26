@@ -12,6 +12,7 @@ from ..media import FrameInfo
 from ..schema import Clip, EditPlan, Media, Music, Options, Zoom
 from .base import Analysis
 from .presets import END_STRONG, PLAIN, Taste, taste as taste_of
+from . import speed
 
 SHOT = {"relaxed": 3.2, "normal": 2.2, "fast": 1.3}  # seconds a shot lasts with no music
 EDGE = 0.4  # never use the very start or end of a recording: the camera is still being steadied
@@ -240,7 +241,7 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
             x, y = focus_in(a.frames, s, e)
             zoom = Zoom(start=1.0, end=PUSH) if o.zooms and len(clips) % 2 == 0 else Zoom()
             clips.append(Clip(id=f"c{len(clips) + 1}", source=a.source, start=round(s, 4), end=round(e, 4),
-                              zoom=zoom, focus_x=x, focus_y=y, volume=1.0))
+                              zoom=zoom, focus_x=x, focus_y=y, volume=1.0, path=speed.track(a.frames, s, e)))
     if not clips:
         raise ValueError("None of these files had anything usable in them")
     if o.open_with_best and len(clips) > 1:
@@ -256,6 +257,8 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
                 clips.append(clips.pop(second))
                 value.append(value.pop(second))
                 notes.append("The next strongest shot was moved to the end.")
+    by_source = {a.source: a for a in items}
+    notes += speed.plan(clips, by_source, value, o, lambda a: frame_scores(a.frames, score_range, taste))
     clips[0].fade_in = clips[-1].fade_out = True
 
     music = None
@@ -273,7 +276,7 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     skipped = [a.source for a in items if a.source not in used]
     if skipped:
         notes.append(f"{len(skipped)} of your files did not fit in a {o.length}-second video and were left out.")
-    total = sum(c.end - c.start for c in clips)
+    total = sum(c.seconds() for c in clips)
     if total < o.length - 1:
         notes.append(f"The video is {total:.0f} seconds long: that is all the good footage there was"
                      + (" or all of the song." if song else "."))

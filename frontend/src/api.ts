@@ -15,12 +15,21 @@ export type Options = {
   preset?: Preset
   look?: Look | null
   caption_size?: 'small' | 'medium' | 'large' | null
+  caption_style?: CaptionStyle | null
+  slow_motion?: boolean | null
+  speed_ramps?: boolean | null
+  steady?: boolean | null
+  clean_sound?: boolean | null
+  sound_effects?: boolean | null
   title?: string | null
   subtitle?: string | null
   end_text?: string | null
   title_style?: TitleStyle | null
   reference_name?: string | null
 }
+export type CaptionStyle = 'line' | 'pop' | 'word'
+export const CAPTION_STYLES: [CaptionStyle, string][] = [['line', 'Whole sentence'], ['pop', 'Pop-up, a few words'],
+  ['word', 'One word at a time']]
 export type TitleStyle = 'bold' | 'elegant' | 'minimal'
 export const LETTERING: [TitleStyle, string][] = [['bold', 'Bold'], ['elegant', 'Elegant'], ['minimal', 'Thin and simple']]
 export type Title = {
@@ -30,7 +39,8 @@ export type Title = {
 export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights'
 /** What a preset chooses for one kind of video. */
 export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
-  'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers'>>
+  'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers' | 'caption_style' | 'slow_motion' |
+  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects'>>
 export type PresetInfo = {
   name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices
   lettering: TitleStyle; hints: { title?: string; subtitle?: string; end_text?: string }
@@ -60,7 +70,12 @@ export type Clip = {
   kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number
   volume: number; fade_in: boolean; fade_out: boolean
   transition: Transition; transition_seconds: number; punches: number[]
+  speed: number; speed_to: number | null; hold: number; steady: boolean; path: [number, number, number][]
 }
+/** Seconds of footage a clip shows, as they last in the finished video, before any freeze. */
+export const played = (c: Clip) => (c.end - c.start) / (c.speed_to ? (c.speed + c.speed_to) / 2 : c.speed)
+/** How long a clip lasts in the finished video. */
+export const seconds = (c: Clip) => played(c) + c.hold
 export type Music = { source: string; start: number; volume: number; beats: number[] }
 export type Word = { text: string; start: number; end: number }
 export type Caption = { id: string; source: string; words: Word[]; highlight: boolean }
@@ -69,6 +84,7 @@ export type Plan = {
   clips: Clip[]; captions: Caption[]; music: Music | null; look: Look
   caption_size: 'small' | 'medium' | 'large'; caption_position: 'bottom' | 'middle' | 'top'; planned_by: string; notes: string[]
   transitions: TransitionStyle; beat_zooms: boolean; titles: Title[]; title_style: TitleStyle
+  caption_style: CaptionStyle; clean_sound: boolean; duck: boolean; sound_effects: boolean
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {
@@ -101,11 +117,12 @@ export const api = {
   projects: () => call<Project[]>('/projects'),
   presets: () => call<PresetInfo[]>('/presets'),
   /** One talking video, or several joined in this order. */
-  create(files: File[], options: Options, reference?: File) {
+  create(files: File[], options: Options, reference?: File, music?: File) {
     const body = new FormData()
     if (files.length === 1) body.append('file', files[0])
     else for (const f of files) body.append('files', f)
     if (reference) body.append('reference', reference)
+    if (music) body.append('music', music)
     body.append('options', JSON.stringify(options))
     return call<Project>('/projects', { method: 'POST', body })
   },

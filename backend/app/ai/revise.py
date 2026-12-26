@@ -23,12 +23,13 @@ from .rules import LEEWAY, PUNCH, importance_by_rules, shorten
 from .transitions import dress
 from . import presets
 from . import titles as tt
+from . import speed as sp
 
 log = logging.getLogger(__name__)
 
 # "improve" is a complaint such as "the last shot is boring": other footage in a montage, less talk in a talking video.
 Action = Literal["remove", "shorten", "lengthen", "restore", "replace", "improve", "move_first", "move_last",
-                 "move_earlier", "move_later", "swap"]
+                 "move_earlier", "move_later", "swap", "slow", "ramp", "normal_speed", "freeze", "steady"]
 Where = Literal["intro", "ending", "shot", "about", "file", "at"]
 SIZES = ["small", "medium", "large"]
 SCRAP = 0.25  # a piece of a part shorter than this is not worth keeping on its own
@@ -79,7 +80,8 @@ ORD = r"(second[\s-]+(?:to[\s-]+)?last|" + "|".join(ORDINAL) + r")"
 AMOUNT = r"(\d+(?:\.\d+)?|half a|an?|" + "|".join(SMALL) + r")"
 SECS = r"\s*(?:s|secs?|seconds?)\b"
 VERBS = (r"(?:cut|remove|delete|drop|shorten|trim|make|move|put|replace|swap|switch|bring|add|use|start|end|open|"
-         r"close|finish|change|turn|give|keep|lengthen|extend|get|take|lose|skip|mute|set|hold|show|hide|undo)")
+         r"close|finish|change|turn|give|keep|lengthen|extend|get|take|lose|skip|mute|set|hold|show|hide|undo|"
+         r"stabili[sz]e|steady|freeze|slow|speed|play|clean|ramp)")
 # Words that start a new setting after "and": "bigger captions and warmer colours", "warm and no zooms".
 SETTING = (r"(?:no|less|more|bigger|smaller|larger|warmer|cooler|colder|brighter|darker|louder|quieter|softer|faster|"
            r"slower|shorter|longer|the (?:captions?|subtitles?|music|song|colou?rs?|look|zooms?))")
@@ -87,6 +89,12 @@ UNDO = r"^(undo|go back|revert|change it back|put it back the way it was|previou
 SAYS = r"(?:say|said|says|saying|mention\w*|talk\w* about|speak\w* about)"
 
 ACTIONS: list[tuple[Action, str]] = [  # checked in this order
+    ("normal_speed", r"\b(normal|original|regular|real[\s-]time|usual) speed\b|\b(no|without|not in|take (out )?the) "
+                     r"(more )?(slow[\s-]*mo\w*|speed[\s-]*ramps?|ramps?)\b|\bun-?slow|\bspeed (it )?back up\b"),
+    ("slow", r"\bslow[\s-]*mo|\bslow (it |that |this |them )?down\b|\bin slow\b"),
+    ("ramp", r"\bspeed[\s-]*ramp|\bramp\b"),
+    ("freeze", r"\bfreeze|\bfrozen\b|\bhold (on )?the last frame"),
+    ("steady", r"\bstabili[sz]|\bsteady|\bsteadier|\bless shaky|\b(fix|remove|reduce|smooth( out)?)( the)? (camera )?shak"),
     ("improve", r"\b(boring|dull|bad|ugly|blurry|weak|meh|awful|terrible|not great|not good|hate|don'?t like|"
                 r"doesn'?t work|looks off)\b"),
     ("restore", r"\b(bring|put|add|get) (it |them |that |this )?back\b|\brestore|\breinstate|\bun-?cut|\bun-?delete|"
@@ -262,6 +270,9 @@ def read_settings(c: str, rev: Revision) -> bool:
     if said(c, r"\b(original|own|natural|ambient|background) (sound|audio|noise)\b|\b(voice|voices|speech|talking|"
                r"audio|sound|volume)\b"):
         r = plain_request(c)
+        if r.sound_effects is not None or r.clean_sound is not None:  # "add sound effects", "clean up the audio"
+            take(r)
+            return True
         if said(c, r"\b(louder|up|higher|increase|boost|more)\b"):
             rev.sound = "louder"
         elif said(c, r"\b(quieter|softer|lower|down|decrease|less|reduce)\b"):
@@ -362,7 +373,7 @@ def read_clause(c: str, rev: Revision, names: dict[str, str]) -> None:
             rev.length_step = -1
         elif said(c, r"\b(longer|lengthen|extend|too short)\b"):
             rev.length_step = 1
-    if r.pace is None:
+    if r.pace is None and r.speed is None:
         if said(c, r"\b(faster|quicker|snappier|more energetic|punchier|more cuts)\b"):
             r.pace = "fast"
         elif said(c, r"\b(slower|calmer|more relaxed|slow (it )?down|fewer cuts)\b"):
@@ -448,13 +459,13 @@ class Editing:
         return [c for c in self.p.clips if c.enabled]
 
     def length(self) -> float:
-        return sum(c.end - c.start for c in self.on())
+        return sum(c.seconds() for c in self.on())
 
     def timeline(self) -> list[tuple[Clip, float, float]]:
         out, at = [], 0.0
         for c in self.on():
-            out.append((c, at, at + c.end - c.start))
-            at += c.end - c.start
+            out.append((c, at, at + c.seconds()))
+            at += c.seconds()
         return out
 
     def is_photo(self, c: Clip) -> bool:
@@ -736,7 +747,7 @@ class Editing:
         if not parts:
             return
         for c in parts:
-            length = c.end - c.start
+            length = c.seconds() - c.hold
             per = self.period()
             shortest = max(per or 0.0, 0.5)
             take = self.on_beat(ch.seconds or length * 0.4)
@@ -748,7 +759,7 @@ class Editing:
                 self.not_done.append(f"{self.name(c)} is already as short as it can be")
                 continue
             self.resize(c, length - take)
-            self.done.append(f"shortened {self.name(c)} from {length:.1f} to {c.end - c.start:.1f} seconds")
+            self.done.append(f"shortened {self.name(c)} from {length:.1f} to {c.played():.1f} seconds")
 
     def do_lengthen(self, ch: Change) -> None:
         if not self.montage:
@@ -765,7 +776,7 @@ class Editing:
         if not parts:
             return
         for c in parts:
-            length = c.end - c.start
+            length = c.seconds() - c.hold
             add = self.on_beat(ch.seconds or max(length * 0.5, 0.5))
             got = self.resize(c, length + add)
             if got <= length + 0.05:
@@ -775,18 +786,19 @@ class Editing:
             self.done.append(f"made {self.name(c)} longer, from {length:.1f} to {got:.1f} seconds")
 
     def resize(self, c: Clip, new: float) -> float:
-        """Give a shot a new length, keeping its middle where it was. Returns the length it got."""
+        """Give a shot a new length in the video, keeping its middle where it was. Returns the length it got."""
         m = self.ctx.media[c.source]
         if m.kind == "photo":
             c.end = round(min(new, MAX_PHOTO), 4)
             return c.end
+        rate = (c.end - c.start) / c.played()  # seconds of footage for each second in the video
         per = self.period()
-        if new > m.duration and per:
-            new = np.floor(m.duration / per) * per
-        new = min(new, m.duration)
-        s = min(max(0.0, (c.start + c.end) / 2 - new / 2), m.duration - new)
-        c.start, c.end = round(s, 4), round(s + new, 4)
-        return c.end - c.start
+        if new * rate > m.duration and per:
+            new = np.floor(m.duration / rate / per) * per
+        n = min(new * rate, m.duration)
+        s = min(max(0.0, (c.start + c.end) / 2 - n / 2), m.duration - n)
+        c.start, c.end = round(s, 4), round(s + n, 4)
+        return c.played()
 
     def video_volume(self) -> float:
         videos = [c.volume for c in self.p.clips if not self.is_photo(c)]
@@ -807,7 +819,7 @@ class Editing:
             return
         rng = mt.sharp_range(items)
         for c in parts:
-            length = c.end - c.start
+            length = c.played()
             # Shots cut by the user are not wanted, and neither is a file all of whose shots were cut.
             taken = [(x.source, x.start, x.end) for x in self.p.clips]
             dropped = {x.source for x in self.p.clips} - {x.source for x in self.on()}
@@ -835,7 +847,9 @@ class Editing:
             was_photo, photo = self.is_photo(c), a.media.kind == "photo"
             label = self.name(c)
             c.source, c.start, c.end = a.source, round(s, 4), round(e, 4)
+            c.speed, c.speed_to, c.steady = 1.0, None, False
             c.focus_x, c.focus_y = mt.focus_in(a.frames, -1, 1) if photo else mt.focus_in(a.frames, s, e)
+            c.path = [] if photo else sp.track(a.frames, s, e)
             if photo:
                 c.volume, c.zoom = 0.0, Zoom(start=1.0, end=mt.DRIFT) if self.o.zooms else Zoom()
             else:
@@ -960,7 +974,9 @@ class Editing:
                     log.warning("Local model could not judge sentences: %s", e)
             scored = [(s[0].source, s[0].words[0].start, s[-1].words[-1].end, v) for s, v in zip(said_, values)]
             notes = len(self.p.notes)
-            shorten(self.p, scored, target, can_judge)
+            on = self.on()
+            rate = sum(c.end - c.start for c in on) / max(kept, 1e-6)  # footage per second of video
+            shorten(self.p, scored, target * rate, can_judge)
             extra = self.p.notes[notes:]
             del self.p.notes[notes:]
             now = self.length()
@@ -973,9 +989,9 @@ class Editing:
             back = [c for c in self.p.clips if not c.enabled and c.kind == "keep"]
             added = 0
             for c in back:
-                if kept + c.end - c.start <= target + LEEWAY:
+                if kept + c.seconds() <= target + LEEWAY:
                     c.enabled = True
-                    kept += c.end - c.start
+                    kept += c.seconds()
                     added += 1
             if added:
                 self.done.append(f"brought back {added} cut part(s), so it is now {kept:.0f} seconds")
@@ -1112,10 +1128,199 @@ class Editing:
                 self.done.append("added zooms on the beat" if s.beat_zooms else "took out the zooms on the beat")
         if s.zooms is False and p.beat_zooms:
             p.beat_zooms = False
-        if self.montage:
+        if self.montage or self.p.music or self.ctx.first_music:
             self.sound(rev, s)
-            if s.open_with_best:
-                self.open_with_best()
+        if self.montage and s.open_with_best:
+            self.open_with_best()
+        self.speeds(s)
+        self.finish_sound(s)
+
+    def values(self) -> Callable[[Clip], float]:
+        """How good a shot's footage is, as the montage planner judges it."""
+        items = {a.source: a for a in self.ctx.items or []}
+        rng = mt.sharp_range(list(items.values())) if items else (0.0, 1.0)
+
+        def value(c: Clip) -> float:
+            a = items.get(c.source)
+            if a is None or not a.frames:
+                return -9
+            scores = mt.frame_scores(a.frames, rng, presets.taste(self.o.preset))
+            if a.media.kind == "photo":
+                return float(scores.mean())
+            return mt.window_value(np.array([f.time for f in a.frames]), scores, np.array(a.scenes), c.start, c.end)
+        return value
+
+    def scores_of(self):
+        items = list(self.ctx.items or [])
+        rng = mt.sharp_range(items) if items else (0.0, 1.0)
+        return lambda a: mt.frame_scores(a.frames, rng, presets.taste(self.o.preset))
+
+    def speeds(self, s: Request) -> None:
+        """Slow motion, speed ramps, a freeze at the end, the whole video's speed, and steadying."""
+        p, items = self.p, {a.source: a for a in self.ctx.items or []}
+        for flag, test, name in [("slow_motion", lambda c: c.speed < 1 and not c.speed_to, "slow motion"),
+                                 ("speed_ramps", lambda c: bool(c.speed_to), "speed ramps")]:
+            want = getattr(s, flag)
+            if want is None:
+                continue
+            self.option_changes[flag] = want
+            have = [c for c in self.on() if test(c)]
+            if not want:
+                if not have:
+                    self.not_done.append(f"there are no {name} to take out" if name.endswith("s")
+                                         else f"there is no {name} to take out")
+                    continue
+                for c in have:
+                    sp.normal(c, self.ctx.media[c.source])
+                self.done.append(f"took the {name} out")
+                continue
+            if have:
+                self.not_done.append(f"it already has {name} (name a shot to add more)")
+                continue
+            if not items or any(c.source not in items for c in self.on()):
+                self.not_done.append(f"{name} in a video made before this version of the editor (make it again)")
+                continue
+            on = self.on()
+            value = self.values()
+            o = self.o.model_copy(update={"slow_motion": flag == "slow_motion", "speed_ramps": flag == "speed_ramps",
+                                          "steady": False})
+            notes = sp.plan(on, items, [value(c) for c in on], o, self.scores_of())
+            changed = [c for c in on if test(c)]
+            if changed:
+                self.done.append(f"added {name} to " + ", ".join(self.name(c) for c in changed))
+            else:
+                self.not_done.append(notes[0].rstrip(".").lower() if notes else f"no shot suits {name}")
+        if s.freeze_end is not None:
+            on = self.on()
+            if s.freeze_end:
+                if on[-1].hold:
+                    self.not_done.append("the last frame is already frozen")
+                else:
+                    on[-1].hold = sp.FREEZE
+                    self.done.append(f"froze the last frame for {sp.FREEZE:g} seconds")
+            elif any(c.hold for c in p.clips):
+                for c in p.clips:
+                    c.hold = 0
+                self.done.append("took the freeze frame out")
+            else:
+                self.not_done.append("there is no freeze frame to take out")
+        if s.speed is not None and not self.montage:
+            now = {c.speed for c in self.on()}
+            if now == {s.speed}:
+                self.not_done.append("it already plays at that speed" if s.speed != 1 else "it already plays at normal speed")
+            else:
+                for c in p.clips:
+                    c.speed, c.speed_to = s.speed, None
+                self.done.append("put it back to normal speed" if s.speed == 1 else f"made it play at {s.speed:g}× speed")
+        if s.steady is not None:
+            videos = [c for c in p.clips if not self.is_photo(c)]
+            self.option_changes["steady"] = s.steady
+            if all(c.steady == s.steady for c in videos):
+                self.not_done.append("the shots are already steadied" if s.steady else "no shot is being steadied")
+            else:
+                for c in videos:
+                    c.steady = s.steady
+                self.done.append("steadied the shaky shots" if s.steady else "stopped steadying the shots")
+
+    def finish_sound(self, s: Request) -> None:
+        """Caption style, noise removal and sound effects."""
+        p = self.p
+        if s.caption_style and not self.montage:
+            self.option_changes["caption_style"] = s.caption_style
+            if s.caption_style == p.caption_style:
+                self.not_done.append("the captions already look like that")
+            else:
+                p.caption_style = s.caption_style
+                p.show_captions = True
+                self.done.append({"line": "showed the captions a whole sentence at a time",
+                                  "pop": "made the captions pop up a few words at a time",
+                                  "word": "made the captions show one word at a time"}[s.caption_style])
+        if s.clean_sound is not None:
+            self.option_changes["clean_sound"] = s.clean_sound
+            if p.clean_sound == s.clean_sound:
+                self.not_done.append("the background noise is already being taken out" if s.clean_sound
+                                     else "the sound is already left as recorded")
+            else:
+                p.clean_sound = s.clean_sound
+                self.done.append("took out background noise, hiss and hum" if s.clean_sound else "left the sound as recorded")
+        if s.sound_effects is not None:
+            self.option_changes["sound_effects"] = s.sound_effects
+            if p.sound_effects == s.sound_effects:
+                self.not_done.append("it already has sound effects" if s.sound_effects else "it has no sound effects")
+            else:
+                p.sound_effects = s.sound_effects
+                self.done.append("added whooshes on the moving transitions and speed ramps, and thumps on the beat zooms"
+                                 if s.sound_effects else "took the sound effects out")
+
+    def do_slow(self, ch: Change) -> None:
+        self.change_speed(ch, "slow")
+
+    def do_ramp(self, ch: Change) -> None:
+        self.change_speed(ch, "ramp")
+
+    def do_normal_speed(self, ch: Change) -> None:
+        self.change_speed(ch, "normal")
+
+    def change_speed(self, ch: Change, how: str) -> None:
+        if not self.montage and how != "normal":
+            self.not_done.append("slow motion and speed ramps in a talking video (they would slow the voice down)")
+            return
+        parts = self.parts(ch)
+        if not parts:
+            return
+        items = {a.source: a for a in self.ctx.items or []}
+        for c in parts:
+            label, m = self.name(c), self.ctx.media[c.source]
+            if m.kind == "photo":
+                self.not_done.append(f"{label} is a photo, which has no speed to change")
+                continue
+            if how == "normal":
+                if c.speed == 1 and not c.speed_to:
+                    self.not_done.append(f"{label} already plays at normal speed")
+                    continue
+                sp.normal(c, m)
+                self.done.append(f"put {label} back to normal speed")
+                continue
+            a = items.get(c.source)
+            if a is None:
+                self.not_done.append(f"changing the speed of {label} in a video made before this version of the editor")
+                continue
+            if c.seconds() < 0.6:
+                self.not_done.append(f"{label} is too short to change its speed")
+                continue
+            if c.speed != 1 or c.speed_to:
+                sp.normal(c, m)
+            if how == "slow":
+                sp.slow_down(c, a, self.scores_of()(a))
+                self.done.append(f"put {label} in slow motion")
+            elif sp.ramp(c, a, self.p.clips):
+                self.done.append(f"gave {label} a speed ramp")
+            else:
+                self.not_done.append(f"a speed ramp on {label}: its file has no more footage around it")
+
+    def do_freeze(self, ch: Change) -> None:
+        parts = self.parts(ch)
+        if not parts:
+            return
+        c = parts[-1]
+        if c.hold:
+            self.not_done.append(f"the end of {self.name(c)} is already frozen")
+            return
+        c.hold = sp.FREEZE
+        self.done.append(f"froze the last frame of {self.name(c)} for {sp.FREEZE:g} seconds")
+
+    def do_steady(self, ch: Change) -> None:
+        parts = self.parts(ch)
+        if not parts:
+            return
+        for c in parts:
+            if self.is_photo(c):
+                self.not_done.append(f"{self.name(c)} is a photo: it does not shake")
+            elif c.steady:
+                self.not_done.append(f"{self.name(c)} is already steadied")
+            else:
+                c.steady = True
+                self.done.append(f"steadied {self.name(c)}")
 
     def size(self, aspect) -> tuple[int, int]:
         return size_for(self.p, self.ctx.media, self.ctx.mode, aspect)
@@ -1163,9 +1368,10 @@ class Editing:
                 self.not_done.append("adding music to a video made without a song (make a new one with a song)")
             else:
                 p.music = song
-                for c in p.clips:
-                    if not self.is_photo(c):
-                        c.volume = mt.UNDER_MUSIC if self.o.keep_sound else 0.0
+                if self.montage:
+                    for c in p.clips:
+                        if not self.is_photo(c):
+                            c.volume = mt.UNDER_MUSIC if self.o.keep_sound else 0.0
                 self.done.append("put the music back")
         elif rev.music in ("louder", "quieter"):
             if p.music is None:
@@ -1177,7 +1383,7 @@ class Editing:
                     self.not_done.append(f"the music is already as {'loud' if rev.music == 'louder' else 'quiet'} as it goes")
                 else:
                     self.done.append(f"made the music {rev.music}")
-        keep = s.keep_sound
+        keep = s.keep_sound if self.montage else None
         if keep is not None:
             self.option_changes["keep_sound"] = keep
             if p.music is None:
@@ -1187,7 +1393,7 @@ class Editing:
                     if not self.is_photo(c):
                         c.volume = mt.UNDER_MUSIC if keep else 0.0
                 self.done.append("kept the clips' own sound under the music" if keep else "muted the clips: only the music plays")
-        if rev.sound:
+        if rev.sound and self.montage:
             videos = [c for c in p.clips if not self.is_photo(c)]
             if not videos:
                 self.not_done.append("photos have no sound")
@@ -1261,7 +1467,7 @@ class Editing:
         if "pace" in update:
             bits.append(f"a {update['pace']} pace")
         if "length" in update:
-            bits.append(f"about {sum(c.end - c.start for c in fresh.clips if c.enabled):.0f} seconds")
+            bits.append(f"about {sum(c.seconds() for c in fresh.clips if c.enabled):.0f} seconds")
         self.done.append("re-made the edit with " + " and ".join(bits) +
                          (" (the shots were chosen again)" if self.montage else " (cut parts were worked out again)"))
 
@@ -1294,6 +1500,11 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     new.title_style = old.title_style
     tt.retarget(old, new)
     new.caption_size, new.caption_position, new.show_captions = old.caption_size, old.caption_position, old.show_captions
+    new.caption_style, new.clean_sound, new.duck, new.sound_effects = (old.caption_style, old.clean_sound, old.duck,
+                                                                       old.sound_effects)
+    old_on, new_on = [c for c in old.clips if c.enabled], [c for c in new.clips if c.enabled]
+    if old_on and new_on and old_on[-1].hold:
+        new_on[-1].hold = old_on[-1].hold
     new.notes = [n for n in old.notes]
     if montage:
         if old.music is None:
@@ -1304,6 +1515,12 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
         elif new.music:
             new.music.volume = old.music.volume
         return
+    new.music = old.music  # a song under a talking video stays
+    speeds = {c.speed for c in old.clips if not c.speed_to}
+    if len(speeds) == 1 and speeds != {1.0}:  # the whole video played faster or slower
+        rate = next(iter(speeds))
+        for c in new.clips:
+            c.speed = rate
     # Fixed caption words survive when the same caption is made again.
     fixed = {(cap.source, round(cap.words[0].start, 2), len(cap.words)): cap for cap in old.captions}
     for cap in new.captions:

@@ -100,7 +100,7 @@ class Clip(Strict):
     # speed to speed_to across the clip (a speed ramp); a ramped clip plays without its own sound.
     speed: float = Field(1.0, ge=0.25, le=4)
     speed_to: float | None = Field(None, ge=0.25, le=4)
-    hold: float = Field(0, ge=0, le=5)  # seconds the last frame is frozen after the clip
+    hold: float = Field(0.0, ge=0, le=5)  # seconds the last frame is frozen after the clip
     steady: bool = False  # steady a shaky shot (the picture is cropped in a little)
     # Where the crop follows a moving face: (source time, x, y), x and y as fractions. Empty: focus_x, focus_y.
     path: list[tuple[float, float, float]] = Field([], max_length=80)
