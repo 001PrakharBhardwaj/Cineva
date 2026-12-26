@@ -33,7 +33,7 @@ def validate_plan(plan: EditPlan, media: dict[str, Media]) -> None:
             bad.append(f"Clip {c.id} is too short or ends before it starts")
     on = [c for c in plan.clips if c.enabled]
     for prev, c in zip(on, on[1:]):
-        if c.transition != "cut" and c.transition_seconds > 0.5 * min(prev.end - prev.start, c.end - c.start) + 1e-6:
+        if c.transition != "cut" and c.transition_seconds > 0.5 * min(prev.seconds(), c.seconds()) + 1e-6:
             bad.append(f"The transition into clip {c.id} is longer than half a shot")
     if not any(c.enabled for c in plan.clips):
         bad.append("Nothing is left in the video: keep at least one part")

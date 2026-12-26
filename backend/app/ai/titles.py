@@ -96,7 +96,7 @@ def spans(plan: EditPlan) -> list[tuple[str, float, float]]:
     out, at = [], 0.0
     for c in plan.clips:
         if c.enabled:
-            length = max(1, round((c.end - c.start) * plan.fps)) / plan.fps
+            length = max(1, round(c.seconds() * plan.fps)) / plan.fps
             out.append((c.id, at, at + length))
             at += length
     return out

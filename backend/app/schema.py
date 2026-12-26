@@ -13,6 +13,9 @@ Pace = Literal["relaxed", "normal", "fast"]
 Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid"]
 CaptionSize = Literal["small", "medium", "large"]
 CaptionPosition = Literal["bottom", "middle", "top"]
+# "line" shows the sentence with the spoken word lit up; "pop" shows a few words at a time, big, popping in as
+# they are said (the style of Reels and Shorts); "word" shows one word at a time.
+CaptionStyle = Literal["line", "pop", "word"]
 # How one shot gives way to the next. "cut" is no transition.
 Transition = Literal["cut", "dissolve", "fade_black", "slide", "wipe", "zoom", "whip"]
 # The plan's choice of transitions. "auto" lets the planner choose from the pace and the music.
@@ -46,6 +49,12 @@ class Options(Strict):
     beat_zooms: bool | None = None  # quick zoom punches on strong beats; None lets the planner choose
     look: Look | None = None  # colour look chosen in the form or by a preset; a request or reference wins
     caption_size: CaptionSize | None = None
+    caption_style: CaptionStyle | None = None  # None: what suits the preset
+    slow_motion: bool | None = None  # montage: slow down the best moments; None lets the planner choose
+    speed_ramps: bool | None = None  # montage: shots that rush in and slow down onto the cut
+    steady: bool | None = None  # steady shaky shots; None steadies the shakiest
+    clean_sound: bool | None = None  # take out hiss and hum; None does it for talking videos
+    sound_effects: bool | None = None  # whooshes on transitions; None adds them to lively montages
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
@@ -87,6 +96,33 @@ class Clip(Strict):
     transition: Transition = "cut"  # how the previous shot gives way to this one
     transition_seconds: float = Field(0.5, ge=0.1, le=1.5)
     punches: list[float] = Field([], max_length=40)  # quick zooms, in seconds from the clip's start
+    # Speed: 0.5 plays at half speed (slow motion), 2 at double. With speed_to the speed changes smoothly from
+    # speed to speed_to across the clip (a speed ramp); a ramped clip plays without its own sound.
+    speed: float = Field(1.0, ge=0.25, le=4)
+    speed_to: float | None = Field(None, ge=0.25, le=4)
+    hold: float = Field(0, ge=0, le=5)  # seconds the last frame is frozen after the clip
+    steady: bool = False  # steady a shaky shot (the picture is cropped in a little)
+    # Where the crop follows a moving face: (source time, x, y), x and y as fractions. Empty: focus_x, focus_y.
+    path: list[tuple[float, float, float]] = Field([], max_length=80)
+
+    def played(self) -> float:
+        """Seconds of the source footage, as they last in the finished video, before any freeze."""
+        n = self.end - self.start
+        return n * 2 / (self.speed + self.speed_to) if self.speed_to else n / self.speed
+
+    def seconds(self) -> float:
+        """How long the clip lasts in the finished video."""
+        return self.played() + self.hold
+
+    def out_at(self, t: float) -> float:
+        """Seconds after the clip starts at which source time t is shown."""
+        u = min(max(t, self.start), self.end) - self.start
+        if not self.speed_to or abs(self.speed_to - self.speed) < 1e-6:
+            return u / self.speed
+        # Speed changes evenly over the clip's played time T: source time = s0*x + (s1-s0)*x*x/(2T).
+        s0, s1, T = self.speed, self.speed_to, self.played()
+        k = (s1 - s0) / T
+        return (-s0 + (s0 * s0 + 2 * k * u) ** 0.5) / k
 
 
 class Word(Strict):
@@ -143,6 +179,10 @@ class EditPlan(Strict):
     grade: Grade | None = None
     caption_size: CaptionSize = "medium"
     caption_position: CaptionPosition = "bottom"
+    caption_style: CaptionStyle = "line"
+    clean_sound: bool = False  # take hiss and hum out of the clips' own sound
+    duck: bool = True  # music goes quieter while someone speaks
+    sound_effects: bool = False  # whooshes on transitions and speed ramps
     transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
     beat_zooms: bool = False
     titles: list[Title] = Field([], max_length=20)

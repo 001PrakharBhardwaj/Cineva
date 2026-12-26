@@ -35,7 +35,7 @@ CAPTION_SCALE = {"small": 0.75, "medium": 1.0, "large": 1.3}
 # Final encoding: (largest short side or None, x264 preset, quality CRF, audio bitrate)
 QUALITY = {"standard": (None, "veryfast", 20, "160k"), "best": (None, "medium", 17, "192k"),
            "small": (720, "veryfast", 26, "128k")}
-CACHE_VERSION = 2  # raise when render_clip changes, so old pieces are not reused
+CACHE_VERSION = 3  # raise when render_clip changes, so old pieces are not reused
 XFADE = {"dissolve": "fade", "fade_black": "fadeblack", "slide": "slideleft", "wipe": "smoothleft", "zoom": "zoomin",
          "whip": "hblur"}  # FFmpeg's names for each transition
 PUNCH, PUNCH_IN, PUNCH_OUT = 0.1, 0.07, 0.23  # a beat zoom: how far, and seconds to push in and to come back
@@ -47,7 +47,7 @@ def even(x: float) -> int:
 
 
 def frames_of(c: Clip, fps: int) -> int:
-    return max(1, round((c.end - c.start) * fps))
+    return max(1, round(c.seconds() * fps))
 
 
 def punches(c: Clip, fps: int, head: int) -> str:
@@ -61,7 +61,78 @@ def punches(c: Clip, fps: int, head: int) -> str:
     return "+" + "+".join(terms) if terms else ""
 
 
-def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, pad: int = 0) -> str:
+def tempo(speed: float) -> list[str]:
+    """atempo filters for a speed: each one takes 0.5 to 2."""
+    out = []
+    while speed > 2.0001:
+        out.append("atempo=2")
+        speed /= 2
+    while speed < 0.4999:
+        out.append("atempo=0.5")
+        speed /= 0.5
+    if abs(speed - 1) > 1e-3:
+        out.append(f"atempo={speed:.4f}")
+    return out
+
+
+class Timing:
+    """Where a piece's footage starts, and how source seconds become seconds of the piece.
+
+    The piece starts `lead` source seconds before the clip (footage for a transition), at the clip's first
+    speed; after the clip its last speed carries on (footage for the next transition)."""
+
+    def __init__(self, c: Clip, start: float):
+        self.c, self.start, self.lead = c, start, c.start - start
+        self.s0, self.s1 = c.speed, c.speed_to or c.speed
+
+    def piece_time(self, t: float) -> float:
+        """Seconds into the piece at which source time t is shown (before any held first frames)."""
+        c, u = self.c, t - self.start
+        if u <= self.lead:
+            return u / self.s0
+        if t <= c.end:
+            return self.lead / self.s0 + c.out_at(t)
+        return self.lead / self.s0 + c.played() + (t - c.end) / self.s1
+
+    def setpts(self) -> str:
+        """The same mapping as an FFmpeg expression of the frame's source time T."""
+        c = self.c
+        if not c.speed_to or abs(self.s1 - self.s0) < 1e-6:
+            return f"setpts=(PTS-STARTPTS)/{self.s0:.6f}"
+        a, n, T = self.lead, c.end - c.start, c.played()
+        k = (self.s1 - self.s0) / T
+        x = "((PTS-STARTPTS)*TB)"  # the frame's source seconds since the piece starts
+        head = a / self.s0
+        ramp = f"{head:.6f}+(sqrt({self.s0 * self.s0:.6f}+2*{k:.6f}*({x}-{a:.6f}))-{self.s0:.6f})/{k:.6f}"
+        tail = f"{head + T:.6f}+({x}-{a + n:.6f})/{self.s1:.6f}"
+        return f"setpts='if(lte({x},{a:.6f}),{x}/{self.s0:.6f},if(lte({x},{a + n:.6f}),{ramp},{tail}))/TB'"
+
+
+def path_expr(points: list[tuple[float, float]], lo: float, hi: float) -> str:
+    """A crop position that moves in straight lines between (piece time, position) points."""
+    pts = sorted(points)
+    expr = f"{pts[-1][1]:.1f}"
+    for (t0, v0), (t1, v1) in reversed(list(zip(pts, pts[1:]))):
+        if t1 - t0 < 1e-3:
+            continue
+        expr = f"if(lt(t,{t1:.3f}),{v0:.1f}+({v1 - v0:.1f})*(t-{t0:.3f})/{t1 - t0:.3f},{expr})"
+    expr = f"if(lt(t,{pts[0][0]:.3f}),{pts[0][1]:.1f},{expr})"
+    return f"clip({expr},{lo:.1f},{hi:.1f})"
+
+
+def smooth_path(path: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Faces are found twice a second, a little unsteadily: average each point with its neighbours."""
+    if len(path) < 3:
+        return list(path)
+    out = []
+    for i, (t, _, _) in enumerate(path):
+        near = path[max(0, i - 1):i + 2]
+        out.append((t, sum(p[1] for p in near) / len(near), sum(p[2] for p in near) / len(near)))
+    return out
+
+
+def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, pad: int = 0,
+                 timing: Timing | None = None, trf: str | None = None) -> str:
     """head and tail are extra frames before and after the clip, overlapped by transitions.
     pad of them are a held first frame, where the video has no footage before the clip."""
     W, H, n = p.width, p.height, frames_of(c, p.fps)
@@ -73,20 +144,42 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
     cw, ch = cw / z, ch / z
     x = min(max(c.focus_x * m.width - cw / 2, 0), m.width - cw)
     y = min(max(c.focus_y * m.height - ch * 0.42, 0), m.height - ch)
-    f = [f"fps={p.fps}", f"crop={even(cw)}:{even(ch)}:{int(x)}:{int(y)}"]
+    f = []
+    if trf:
+        # Steadied against the camera's own shake; optzoom crops in just enough to hide the moving edges.
+        f.append(f"vidstabtransform=input={trf}:smoothing=12:optzoom=1:interpol=bicubic,unsharp=5:5:0.4")
+    slow = 1.0
+    if timing is not None:
+        f.append(timing.setpts())
+        slow = min(timing.s0, timing.s1)
+        if c.hold:
+            f.append(f"trim=end={timing.lead / timing.s0 + c.played():.4f}")  # the rest is the frozen frame
+    # Slowed footage has fewer frames than the video needs: blend between them rather than repeat them.
+    f.append(f"framerate=fps={p.fps}" if m.kind == "video" and m.fps * slow < p.fps * 0.9 else f"fps={p.fps}")
+    if pad:
+        f.append(f"tpad=start_mode=clone:start={pad}")
+    xs = f"{int(x)}"
+    ys = f"{int(y)}"
+    if c.path and timing is not None and m.kind == "video":
+        # Follow the face: the crop moves between the points where it was found.
+        pts = smooth_path(c.path)
+        shift = pad / p.fps
+        xs = path_expr([(shift + timing.piece_time(t), px * m.width - cw / 2) for t, px, _ in pts], 0, m.width - cw)
+        ys = path_expr([(shift + timing.piece_time(t), py * m.height - ch * 0.42) for t, _, py in pts], 0, m.height - ch)
+    f.append(f"crop={even(cw)}:{even(ch)}:{xs}:{ys}")
     if still:
         f.append(f"scale={W}:{H}:flags=bicubic:out_range=tv")
     else:
         # zoompan moves in whole pixels, so work at double size to keep the push smooth.
         fx, fy = (c.focus_x * m.width - x) / cw, (c.focus_y * m.height - y) / ch
+        if c.path:
+            fx, fy = 0.5, 0.42  # the crop already follows the face
         a, b = c.zoom.start, c.zoom.end
         f += [f"scale={W * 2}:{H * 2}:flags=bicubic:out_range=tv",
               f"zoompan=z='{a}+({b - a:.4f})*on/{total}{punches(c, p.fps, head)}'"
               f":x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}':d=1:s={W}x{H}:fps={p.fps}"]
     f += ["setsar=1", "format=yuv420p"]
-    if pad:
-        f.insert(1, f"tpad=start_mode=clone:start={pad}")
-    f.append(f"tpad=stop_mode=clone:stop_duration={tail / p.fps + 1:.3f}")
+    f.append(f"tpad=stop_mode=clone:stop_duration={(tail + round(c.hold * p.fps)) / p.fps + 1:.3f}")
     fade, start, end = min(FADE, n / p.fps / 3), head / p.fps, (head + n) / p.fps
     if c.fade_in:
         f.append(f"fade=t=in:st={start:.3f}:d={fade:.3f}")
@@ -101,26 +194,43 @@ def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path, head: int 
     n = frames_of(c, p.fps)
     length = n / p.fps
     total = head + n + tail
-    pad, offset = 0, 0.0  # frames to hold where the footage starts too late; where the clip's sound starts
+    src, work = Path(src).resolve(), Path(out).resolve().parent
+    pad, offset, timing, trf = 0, 0.0, None, None  # frames to hold where the footage starts too late; where the clip's sound starts
     if m.kind == "photo":  # a still picture, shown for as long as the clip lasts
         args = ["-loop", 1, "-framerate", p.fps, "-t", f"{total / p.fps + 0.5:.3f}", "-i", src]
     else:
-        want = c.start - head / p.fps
+        s0, s1 = c.speed, c.speed_to or c.speed
+        want = c.start - head / p.fps * s0
         start = max(0.0, want)
-        pad, offset = round((start - want) * p.fps), c.start - start
-        args = ["-ss", f"{start:.3f}", "-t", f"{c.end - start + tail / p.fps + 0.5:.3f}", "-i", src]
+        pad, offset = round((start - want) / s0 * p.fps), c.start - start
+        timing = Timing(c, start)
+        after = 0.0 if c.hold else tail / p.fps * s1
+        read = ["-ss", f"{start:.3f}", "-t", f"{c.end - start + after + 0.5:.3f}", "-i", src]
+        args = read
+        if c.steady:
+            trf = Path(out).stem.removeprefix("new-")[:20] + ".trf"
+            ffmpeg.run([*read, "-map", "0:v:0", "-vf", f"vidstabdetect=shakiness=6:accuracy=9:result={trf}",
+                        "-f", "null", "-"], cwd=work)
     if not m.has_audio:
         args += ["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo"]
     # A few milliseconds of fade remove the click a hard audio cut makes; fades to black take longer.
     fin = min(FADE if c.fade_in else 0.012, length / 4)
     fout = min(FADE if c.fade_out else 0.012, length / 4)
-    audio = (f"aresample={AUDIO_RATE}:async=1:first_pts=0,aformat=channel_layouts=stereo,apad,"
-             f"atrim={offset:.6f}:{offset + length:.6f},asetpts=PTS-STARTPTS,volume={c.volume:.3f},"
-             f"afade=t=in:d={fin:.4f},afade=t=out:st={length - fout:.4f}:d={fout:.4f}")
+    played = c.end - c.start if m.kind == "video" else length
+    volume = 0.0 if c.speed_to else c.volume  # a ramp's sound would warble: it plays silent
+    speed = tempo(c.speed) if m.kind == "video" and not c.speed_to else []
+    audio = ",".join([f"aresample={AUDIO_RATE}:async=1:first_pts=0,aformat=channel_layouts=stereo,apad",
+                      f"atrim={offset:.6f}:{offset + played:.6f},asetpts=PTS-STARTPTS", *speed,
+                      f"apad,atrim=0:{length:.6f},asetpts=PTS-STARTPTS,volume={volume:.3f}",
+                      f"afade=t=in:d={fin:.4f},afade=t=out:st={length - fout:.4f}:d={fout:.4f}"])
     args += ["-map", "0:v:0", "-map", "0:a:0" if m.has_audio else "1:a:0",
-             "-vf", video_filter(c, m, p, head, tail, pad), "-af", audio, "-frames:v", total, "-threads", 4, "-c:v", "libx264", "-preset", "ultrafast", "-crf", 14,
-             "-c:a", "pcm_s16le", out]
-    ffmpeg.run(args)
+             "-vf", video_filter(c, m, p, head, tail, pad, timing, trf), "-af", audio, "-frames:v", total,
+             "-threads", 4, "-c:v", "libx264", "-preset", "ultrafast", "-crf", 14, "-c:a", "pcm_s16le", out.resolve()]
+    try:
+        ffmpeg.run(args, cwd=work)
+    finally:
+        if trf:
+            (work / trf).unlink(missing_ok=True)
 
 
 def ass_time(t: float) -> str:
