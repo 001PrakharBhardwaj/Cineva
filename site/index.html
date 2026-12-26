@@ -4,11 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cineva: the AI video editor that edits for you</title>
-  <meta name="description" content="Cineva is a free, open-source AI video editor that runs on your own computer. It cuts pauses, adds captions, cuts montages to the beat and adds slow motion, titles and colour, with no editing skills needed." />
-  <meta name="theme-color" content="#0b0c10" />
-  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Cineva is a free, open-source AI video editor that runs on your own computer. It cuts pauses, writes captions, cuts montages to the beat and adds slow motion, titles and colour, with no editing skills needed." />
+  <meta name="theme-color" content="#f2ebdf" />
   <meta property="og:title" content="Cineva: the AI video editor that edits for you" />
-  <meta property="og:description" content="Give it your footage. It cuts, frames, captions and times everything to the music, on your own computer. Free and open source." />
+  <meta property="og:description" content="Your footage in, a finished video out. Cineva cuts, frames, captions and times everything to the music, on your own computer. Free and open source." />
   <meta property="og:image" content="assets/cineva-editor.webp" />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="assets/favicon.png" />
@@ -16,113 +15,215 @@
 </head>
 <body>
   <header class="nav">
-    <a class="brand" href="#top" aria-label="Cineva home"><img src="assets/cineva-logo.png" alt="Cineva" width="140" height="38" /></a>
+    <a class="brand" href="#top" aria-label="Cineva home">
+      <img src="assets/cineva-mark.png" alt="" width="30" height="30" /><span>Cineva</span>
+    </a>
     <nav aria-label="Sections">
-      <a href="demo/index.html">Live demo</a>
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#install">Install</a>
-      <a class="gh" href="https://github.com/001PrakharBhardwaj/cineva" rel="noopener">GitHub</a>
+      <a href="https://github.com/001PrakharBhardwaj/cineva" rel="noopener">GitHub</a>
     </nav>
+    <div class="nav-cta">
+      <a class="pill light" href="demo/index.html">Try the demo</a>
+      <a class="pill dark" href="#install">Download</a>
+    </div>
   </header>
 
   <main id="top">
+    <!-- 1. Hero -->
     <section class="hero">
-      <p class="eyebrow">Free · Open source · Runs on your computer</p>
-      <h1>The video editor that <span class="grad">edits for you.</span></h1>
-      <p class="lead">Give Cineva your footage. It cuts the pauses, frames the speaker, writes the captions and times every cut to the beat of your song. No editing skills needed.</p>
-      <div class="ctas">
-        <a class="btn primary" href="https://github.com/001PrakharBhardwaj/cineva/archive/refs/heads/main.zip">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" /></svg>
-          Download for Windows
+      <div class="hero-text">
+        <p class="eyebrow">AI video editing, done for you</p>
+        <h1><span>Your footage in.</span> <span>A finished video <em>out.</em></span></h1>
+        <p class="lead">Cineva watches your clips, listens to what's said and edits like a pro: pauses cut, captions written,
+          every cut on the beat. No timeline skills needed. It all runs on your own computer, for free.</p>
+        <div class="ctas">
+          <a class="pill blue big" href="#install">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" /></svg>Download for Windows
+          </a>
+          <a class="pill light big" href="demo/index.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z" /></svg>Try the demo
+          </a>
+        </div>
+        <ul class="trust">
+          <li>Free forever</li><li>Open source</li><li>Works offline</li><li>No uploads</li>
+        </ul>
+      </div>
+      <div class="hero-art">
+        <div class="dots" aria-hidden="true"></div>
+        <a class="shot" href="demo/index.html" aria-label="Explore the Cineva editor in the live demo">
+          <img src="assets/cineva-editor.webp" width="1917" height="1078" alt="The Cineva editor: the edited video in a large player, a timeline of its shots underneath and a panel of colour looks beside it." />
         </a>
-        <a class="btn demo-btn" href="demo/index.html">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z" /></svg>
-          Try the demo
-        </a>
-        <a class="btn" href="https://github.com/001PrakharBhardwaj/cineva" rel="noopener">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4 1.3-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6 0C6.8 2.8 5.8 3.1 5.8 3.1a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" /></svg>
-          View the code
-        </a>
-      </div>
-      <p class="fine">Windows 10 or 11 · No account · No uploads · MIT licence · The demo runs in your browser, no install</p>
-
-      <a class="product" href="demo/index.html" aria-label="Explore the Cineva interface in the live demo">
-        <span class="explore">Explore the interface →</span>
-        <img src="assets/cineva-editor.webp" width="1917" height="1078" loading="eager"
-          alt="The Cineva editor: the edited video in a large player, a timeline of its shots underneath, an Ask for a change box, and a panel of colour looks beside it." />
-      </a>
-    </section>
-
-    <section class="modes">
-      <article>
-        <div class="m-icon"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg></div>
-        <h2>Talking videos</h2>
-        <p>Vlogs, tutorials, interviews. Cineva cuts the pauses and the “um”s, keeps the speaker in frame as they move, adds zooms between sentences, writes captions in your language and takes out background hiss. Join several recordings in order, or add a song that dips whenever you speak.</p>
-      </article>
-      <article>
-        <div class="m-icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" /></svg></div>
-        <h2>Montages</h2>
-        <p>Trips, birthdays, matches, promos. Drop in your clips, photos and a song. Cineva leaves out the blurry, dark and shaky bits, picks the best moments and cuts them on the beat, with transitions, slow motion, speed ramps and zooms on the drop.</p>
-      </article>
-    </section>
-
-    <section id="features" class="features">
-      <h2 class="title">Everything a good editor would do</h2>
-      <p class="sub">The edit is made for you. Then change anything by hand, or just ask.</p>
-      <div class="grid">
-        <article><span class="f-icon">✂</span><h3>Smart cuts</h3><p>Pauses, filler words and weak shots go. Every cut in a montage lands on a beat, and stays there after changes.</p></article>
-        <article><span class="f-icon">Aa</span><h3>Captions three ways</h3><p>The whole sentence, pop-up words like Reels and Shorts, or one word at a time. Click a caption to fix a word.</p></article>
-        <article><span class="f-icon">◐</span><h3>Slow motion and ramps</h3><p>The best moments slow down; lively shots rush in and ease onto the cut. Shots keep their length, so the rhythm holds.</p></article>
-        <article><span class="f-icon">♪</span><h3>Clean sound</h3><p>Hiss and hum taken out, music that ducks under speech, even loudness, and whooshes on moving transitions.</p></article>
-        <article><span class="f-icon">◎</span><h3>Framing that follows</h3><p>Wide footage turned vertical keeps the face in frame as it moves. Shaky hand-held shots are steadied.</p></article>
-        <article><span class="f-icon">✦</span><h3>Ask in plain words</h3><p>“Shorten the intro”, “replace the last shot”, “make it warmer”, “play it at 1.25x”. Every change is a version you can go back from.</p></article>
-        <article><span class="f-icon">❖</span><h3>Kinds of video</h3><p>Travel, vlog, birthday, promo or highlights. Each one picks its own pace, colour, transitions and best moments.</p></article>
-        <article><span class="f-icon">T</span><h3>Titles and colour</h3><p>Opening titles, closing words and text at any moment, in three letterings. Eight colour looks, from cinematic to black and white.</p></article>
-        <article><span class="f-icon">⧉</span><h3>Copy a style</h3><p>Show it a reel you like. Cineva measures its pace, shape, colour and captions, and edits yours the same way.</p></article>
+        <span class="chip c1" aria-hidden="true"><b>✂</b> Pauses cut for you</span>
+        <span class="chip c2" aria-hidden="true"><b>♪</b> Every cut on the beat</span>
+        <span class="chip c3" aria-hidden="true"><b>Aa</b> Captions in your language</span>
       </div>
     </section>
 
-    <section id="how" class="how">
-      <h2 class="title">From footage to finished in three steps</h2>
-      <ol>
-        <li><span>1</span><h3>Add your footage</h3><p>A talking video, or clips and photos with a song. Pick the kind of video if you like.</p></li>
-        <li><span>2</span><h3>Say what you want</h3><p>“30 seconds, cinematic, start with the best shot.” Or skip it: the defaults are good.</p></li>
-        <li><span>3</span><h3>Watch, tweak, download</h3><p>Change shots on the timeline or by asking, then download for Reels, Shorts or YouTube.</p></li>
-      </ol>
+    <!-- 3. Features -->
+    <section id="features" class="band beige">
+      <div class="wrap">
+        <p class="eyebrow">Features</p>
+        <h2>Everything a good editor does.<br />Done in minutes, not evenings.</h2>
+        <div class="cards">
+          <article class="card">
+            <div class="viz viz-cuts" aria-hidden="true"><i></i><i class="gap"></i><i></i><i class="gap s"></i><i></i><i class="gap"></i><i></i></div>
+            <h3>Smart cuts</h3>
+            <p>Pauses, “um”s and weak shots go. Dark, blurry and shaky footage is left out on its own.</p>
+          </article>
+          <article class="card">
+            <div class="viz viz-caps" aria-hidden="true"><span>THIS IS <b>HOW</b></span></div>
+            <h3>Captions three ways</h3>
+            <p>The whole sentence, pop-up words like Reels and Shorts, or one word at a time. Click any word to fix it.</p>
+          </article>
+          <article class="card">
+            <div class="viz viz-beat" aria-hidden="true">
+              <i style="--h:40%"></i><i style="--h:85%"></i><i style="--h:55%"></i><i style="--h:95%" class="hit"></i><i style="--h:45%"></i><i style="--h:70%"></i>
+              <i style="--h:35%"></i><i style="--h:90%" class="hit"></i><i style="--h:50%"></i><i style="--h:75%"></i><i style="--h:40%"></i><i style="--h:95%" class="hit"></i>
+            </div>
+            <h3>On the beat</h3>
+            <p>Montages cut exactly on the music's beat, with zoom punches on the drops. It stays in time after every change.</p>
+          </article>
+          <article class="card">
+            <div class="viz viz-speed" aria-hidden="true"><svg viewBox="0 0 200 70"><path d="M0 18 C 60 18, 70 58, 120 58 S 170 30, 200 30" /><circle cx="120" cy="58" r="5" /></svg>
+              <span class="l1">2×</span><span class="l2">0.5×</span></div>
+            <h3>Slow motion & ramps</h3>
+            <p>The best moments slow down; lively shots rush in and ease onto the cut. Freeze the last frame if you like.</p>
+          </article>
+          <article class="card">
+            <div class="viz viz-frame" aria-hidden="true"><span class="wide"></span><span class="tall"></span><span class="face"></span></div>
+            <h3>Framing that follows</h3>
+            <p>Wide video turned vertical keeps the face in frame as it moves. Shaky hand-held shots are steadied.</p>
+          </article>
+          <article class="card">
+            <div class="viz viz-ask" aria-hidden="true"><span class="me">make shot 3 slow motion</span><span class="it">✓ Put shot 3 in slow motion</span></div>
+            <h3>Ask in plain words</h3>
+            <p>“Shorten the intro”, “warmer colours”, “play it at 1.25x”. Every change is a version you can go back to.</p>
+          </article>
+        </div>
+      </div>
     </section>
 
-    <section class="private">
-      <div>
-        <h2>Your videos never leave your computer</h2>
-        <p>Cineva runs entirely on your own PC with free, open tools: FFmpeg for the video, Whisper for speech, and an optional local AI model through Ollama. Nothing is uploaded, there is no account, and it costs nothing to use. You choose how long projects are kept.</p>
+    <!-- 4. How it works -->
+    <section id="how" class="band black">
+      <div class="wrap">
+        <p class="eyebrow">How it works</p>
+        <h2>Drop it in. Say what you want. Done.</h2>
+        <p class="sub">Cineva builds the whole timeline for you: shots, music, captions and titles, all lined up.</p>
+        <div class="timeline" aria-hidden="true">
+          <div class="ruler"><span>0:00</span><span>0:05</span><span>0:10</span><span>0:15</span><span>0:20</span></div>
+          <div class="track video">
+            <span class="name">Video</span>
+            <i style="--w:14">Beach <b class="tag">Slow</b></i><i style="--w:10">Market</i><i style="--w:16">Boat ride <b class="tag">Ramp</b></i><i style="--w:9">Dinner</i><i style="--w:13">Fort</i><i style="--w:12">Party</i><i style="--w:16">Sunset <b class="tag">Freeze</b></i>
+          </div>
+          <div class="track music"><span class="name">Music</span><i style="--w:90">summer-vibes.mp3</i></div>
+          <div class="track text"><span class="name">Text</span><i style="--w:18">Title · Goa 2026</i><i class="ghost" style="--w:54"></i><i style="--w:18">See you next summer</i></div>
+          <span class="playhead"></span>
+        </div>
+        <ol class="steps3">
+          <li><b>01</b><h3>Add your footage</h3><p>A talking video, or clips and photos with a song. Pick the kind of video if you like.</p></li>
+          <li><b>02</b><h3>Say what you want</h3><p>“30 seconds, cinematic, start with the best shot.” Or skip it: the defaults are good.</p></li>
+          <li><b>03</b><h3>Watch, tweak, download</h3><p>Change anything on the timeline or by asking, then download for Reels, Shorts or YouTube.</p></li>
+        </ol>
       </div>
-      <ul>
-        <li><b>₹0</b><span>No subscription, no watermark</span></li>
-        <li><b>0 uploads</b><span>Everything stays on your PC</span></li>
-        <li><b>100%</b><span>Open source, MIT licence</span></li>
-      </ul>
     </section>
 
-    <section id="install" class="install">
-      <h2 class="title">Install it in a few minutes</h2>
-      <div class="steps">
-        <div class="step"><b>1</b><p>Install <a href="https://www.python.org/downloads/" rel="noopener">Python 3.13</a> and <a href="https://nodejs.org/" rel="noopener">Node.js 22</a> if you don't have them.</p></div>
-        <div class="step"><b>2</b><p><a href="https://github.com/001PrakharBhardwaj/cineva/archive/refs/heads/main.zip">Download Cineva</a>, unzip it, and double-click <code>setup.bat</code> once. It fetches about 1 GB of free tools and models.</p></div>
-        <div class="step"><b>3</b><p>Double-click <code>start.bat</code>. Cineva opens in your browser, ready to edit.</p></div>
+    <!-- 5. Two ways -->
+    <section class="band cream">
+      <div class="wrap">
+        <p class="eyebrow">Two ways to edit</p>
+        <h2>Whatever you filmed, it knows what to do.</h2>
+        <div class="modes">
+          <article>
+            <span class="mode-tag">Talking videos</span>
+            <h3>Vlogs, tutorials, interviews.</h3>
+            <p>Pauses and fillers cut, the speaker kept in frame, zooms between sentences, captions in your language, background
+              hiss removed. Join several recordings, or add a song that dips whenever you speak.</p>
+          </article>
+          <article class="blue">
+            <span class="mode-tag">Montages</span>
+            <h3>Trips, birthdays, matches, promos.</h3>
+            <p>Drop in clips, photos and a song. Cineva picks the best moments, leaves out the bad ones and cuts on the beat, with
+              transitions, slow motion, speed ramps and whooshes.</p>
+          </article>
+        </div>
       </div>
-      <p class="opt">Optional: install <a href="https://ollama.com/download" rel="noopener">Ollama</a> and run <code>ollama pull qwen3:4b</code> for smarter edits. Cineva finds it by itself.</p>
-      <a class="btn primary big" href="https://github.com/001PrakharBhardwaj/cineva/archive/refs/heads/main.zip">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" /></svg>
-        Download Cineva
-      </a>
+    </section>
+
+    <!-- 6. Who it's for -->
+    <section class="band cream tight">
+      <div class="wrap">
+        <p class="eyebrow">Who it's for</p>
+        <h2>Made for people with better things to do than editing.</h2>
+        <div class="who">
+          <div><h3>Creators</h3><p>Post a captioned reel the same day you film it, without learning an editing suite.</p></div>
+          <div><h3>Small businesses</h3><p>A 15-second promo with your name on it, bright, punchy and on the beat.</p></div>
+          <div><h3>Families and travellers</h3><p>Turn a phone full of trip clips into a film worth sharing.</p></div>
+          <div><h3>Students</h3><p>Presentations and project videos that look finished, for free.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Privacy -->
+    <section class="band beige">
+      <div class="wrap private">
+        <div>
+          <p class="eyebrow">Private by design</p>
+          <h2>Your videos never leave your computer.</h2>
+          <p class="sub dark">Cineva runs entirely on your own PC with free, open tools: FFmpeg for the video, Whisper for speech
+            and an optional local AI model through Ollama. Nothing is uploaded, there is no account and no watermark.</p>
+        </div>
+        <ul class="stats">
+          <li><b>₹0</b><span>Free to use, forever</span></li>
+          <li><b>0</b><span>Files uploaded</span></li>
+          <li><b>100%</b><span>Open source, MIT licence</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 8. Install -->
+    <section id="install" class="band cream">
+      <div class="wrap install">
+        <div>
+          <p class="eyebrow">Install</p>
+          <h2>Up and running in a few minutes.</h2>
+          <p class="sub dark">Cineva runs on a Windows 10 or 11 PC. It doesn't run on phones, but the <a href="demo/index.html">demo</a> does.</p>
+          <a class="pill blue big" href="https://github.com/001PrakharBhardwaj/cineva/archive/refs/heads/main.zip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" /></svg>Download Cineva (.zip)
+          </a>
+        </div>
+        <ol class="install-steps">
+          <li><b>1</b><p>Install <a href="https://www.python.org/downloads/" rel="noopener">Python 3.13</a> and <a href="https://nodejs.org/" rel="noopener">Node.js 22</a> if you don't have them.</p></li>
+          <li><b>2</b><p>Unzip Cineva and double-click <code>setup.bat</code> once. It fetches about 1 GB of free tools and models.</p></li>
+          <li><b>3</b><p>Double-click <code>start.bat</code>. Cineva opens in your browser, ready to edit.</p></li>
+          <li class="opt"><b>+</b><p>Optional, for smarter edits: install <a href="https://ollama.com/download" rel="noopener">Ollama</a> and run <code>ollama pull qwen3:4b</code>. Cineva finds it by itself.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 9. Closing call -->
+    <section class="band cobalt">
+      <div class="wrap">
+        <h2 class="huge">Your next video<br />edits itself.</h2>
+        <p class="sub light">Bring the footage. Cineva brings the cuts, captions and rhythm.</p>
+        <div class="ctas">
+          <a class="pill cream big" href="#install">Download for Windows</a>
+          <a class="pill outline big" href="demo/index.html">Try the demo</a>
+        </div>
+      </div>
     </section>
   </main>
 
   <footer>
-    <img src="assets/cineva-mark.png" alt="" width="24" height="24" />
-    <span>Cineva · Made by Prakhar Bhardwaj · MIT licence · © 2026</span>
-    <a href="https://github.com/001PrakharBhardwaj/cineva" rel="noopener">GitHub</a>
+    <div class="wrap foot">
+      <a class="brand light" href="#top"><img src="assets/cineva-mark.png" alt="" width="26" height="26" /><span>Cineva</span></a>
+      <nav aria-label="Footer">
+        <a href="#features">Features</a><a href="#how">How it works</a><a href="demo/index.html">Demo</a><a href="#install">Install</a>
+        <a href="https://github.com/001PrakharBhardwaj/cineva" rel="noopener">GitHub</a>
+      </nav>
+      <p>© 2026 Prakhar Bhardwaj · MIT licence</p>
+    </div>
   </footer>
 </body>
 </html>
