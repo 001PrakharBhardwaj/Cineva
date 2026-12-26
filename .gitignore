@@ -34,6 +34,10 @@ data/
 *.webp
 *.bmp
 *.heic
+# ...except the logo and the website's own pictures
+!frontend/public/*.png
+!site/assets/*.png
+!site/assets/*.webp
 # What the editor writes next to your files: projects, kept analysis, thumbnails, test runs and scores
 projects/
 evaluation/

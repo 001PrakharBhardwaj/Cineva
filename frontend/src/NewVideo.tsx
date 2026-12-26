@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
-import { api, CAPTION_STYLES, LETTERING, LOOKS, TRANSITIONS, type CaptionStyle, type Look, type Options, type Preset, type PresetInfo, type Project, type TitleStyle, type TransitionStyle } from './api'
+import {
+  api, CAPTION_STYLES, LETTERING, LOOKS, size as bytes, TRANSITIONS, type CaptionStyle, type Look, type Options, type Preset,
+  type PresetInfo, type Project, type TitleStyle, type TransitionStyle,
+} from './api'
+import { Icon, Segmented, Switch } from './ui'
 
 const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'],
   ['te', 'Telugu'], ['mr', 'Marathi'], ['ur', 'Urdu'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
@@ -28,6 +32,9 @@ const SPEEDS: [string, string, boolean | null, boolean | null][] = [
   ['slow', 'Slow motion on the best moments', true, false], ['ramps', 'Speed ramps', false, true],
   ['both', 'Slow motion and speed ramps', true, true],
 ]
+const SHAPES: [Options['aspect'], string, string][] = [['9:16', 'Vertical', 'Reels, Shorts, TikTok'], ['16:9', 'Wide', 'YouTube'],
+  ['1:1', 'Square', 'Instagram posts'], ['original', 'As filmed', 'Same as the first file']]
+const STEPS = ['Footage', 'Style', 'Extras']
 
 /** A small preview of a chosen file, made in the browser: nothing is sent yet. */
 function Preview({ file }: { file: File }) {
@@ -43,7 +50,27 @@ function Preview({ file }: { file: File }) {
     : <video className="thumb" src={url + '#t=1'} muted preload="metadata" />
 }
 
-export function NewVideo({ created }: { created: (p: Project) => void }) {
+/** A file the video can have besides the footage: a song, or a video whose style is copied. */
+function Extra({ icon, title, file, empty, accept, choose, clear, label }: {
+  icon: string; title: string; file?: File; empty: string; accept: string; choose: (f: File) => void; clear: () => void; label: string
+}) {
+  return (
+    <div className={'extra' + (file ? ' set' : '')}>
+      <span className="extra-icon"><Icon name={icon} /></span>
+      <span className="extra-text">
+        <strong>{title}</strong>
+        <small>{file ? file.name : empty}</small>
+      </span>
+      <label className="button">
+        {file ? 'Change' : label}
+        <input type="file" accept={accept} hidden onChange={(e) => { if (e.target.files?.[0]) choose(e.target.files[0]); e.target.value = '' }} />
+      </label>
+      {file && <button type="button" className="icon-btn" aria-label={`Remove ${title.toLowerCase()}`} onClick={clear}><Icon name="x" /></button>}
+    </div>
+  )
+}
+
+export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) => void; mode?: Options['mode'] }) {
   const [files, setFiles] = useState<File[]>([])
   const [presets, setPresets] = useState<PresetInfo[]>([])
   const [music, setMusic] = useState<File>()
@@ -51,8 +78,9 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   const [over, setOver] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  const [step, setStep] = useState(0)
   const [o, setO] = useState<Options>({
-    mode: 'talking', aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal',
+    mode, aspect: '9:16', captions: true, zooms: true, remove_fillers: true, pace: 'normal',
     language: null, length: 30, keep_sound: true, prompt: null, transitions: 'auto', preset: 'none', look: null,
     sound_effects: false,
   })
@@ -61,38 +89,29 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
   const offered = presets.filter((x) => x[o.mode])
   const chosen = presets.find((x) => x.name === o.preset)
 
-  /** A preset fills in the choices below. Any of them can still be changed by hand. */
+  /** A preset fills in the choices on the next step. Any of them can still be changed by hand. */
   function pick(name: Preset) {
     const info = presets.find((x) => x.name === name)
     setO({ ...o, ...PLAIN, ...(info?.[o.mode] ?? {}), preset: name, title_style: null })
   }
 
-  function switchTo(mode: Options['mode']) {
-    const keep = presets.find((x) => x.name === o.preset)?.[mode]
-    setO({ ...o, mode, ...(keep ? {} : { ...PLAIN, preset: 'none' as Preset }), ...(keep ?? {}) })
-    if (mode === 'talking') setFiles((now) => now.filter(isVideo))
+  function switchTo(next: Options['mode']) {
+    const keep = presets.find((x) => x.name === o.preset)?.[next]
+    setO({ ...o, mode: next, ...(keep ? {} : { ...PLAIN, preset: 'none' as Preset }), ...(keep ?? {}) })
+    if (next === 'talking') setFiles((now) => now.filter(isVideo))
   }
 
   function add(list: FileList | null) {
     if (!list?.length) return
     const all = [...list]
-    if (!montage) {
-      const videos = all.filter(isVideo)
-      const tune = all.find((f) => SOUND.test(f.name))
-      if (tune) setMusic(tune)
-      const skipped = all.length - videos.length - (tune ? 1 : 0)
-      setError(skipped ? `${skipped} file(s) were not videos or music, so they were skipped.` : '')
-      setFiles((now) => [...now, ...videos.filter((f) => !now.some((x) => x.name === f.name && x.size === f.size))])
-      return
-    }
     const song = all.find((f) => SOUND.test(f.name))
     if (song) setMusic(song)
-    const picked = all.filter((f) => VISUAL.test(f.name))
+    const picked = all.filter(montage ? (f: File) => VISUAL.test(f.name) : isVideo)
     const skipped = all.length - picked.length - (song ? 1 : 0)
-    setError(skipped ? `${skipped} file(s) were not videos, photos or music, so they were skipped.` : '')
+    setError(skipped ? `${skipped} file(s) were not ${montage ? 'videos, photos' : 'videos'} or music, so they were skipped.` : '')
+    const fresh = (now: File[]) => [...now, ...picked.filter((f) => !now.some((x) => x.name === f.name && x.size === f.size))]
     // Phones name files by the time they were taken, so name order is usually the order things happened.
-    setFiles((now) => [...now, ...picked.filter((f) => !now.some((x) => x.name === f.name && x.size === f.size))]
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))
+    setFiles((now) => montage ? fresh(now).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : fresh(now))
   }
 
   function move(i: number, by: number) {
@@ -101,8 +120,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
     setFiles(next)
   }
 
-  async function start(e: React.FormEvent) {
-    e.preventDefault()
+  async function start() {
     setSending(true)
     setError('')
     try {
@@ -113,44 +131,40 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
     }
   }
 
-  const check = (key: 'captions' | 'zooms' | 'remove_fillers' | 'keep_sound', label: string) => (
-    <label className="check">
-      <input type="checkbox" checked={o[key]} onChange={(e) => setO({ ...o, [key]: e.target.checked })} /> {label}
-    </label>
-  )
   const ready = files.length > 0
-  const size = files.reduce((n, f) => n + f.size, 0) + (music ? music.size : 0)
+  const total = files.reduce((n, f) => n + f.size, 0) + (music?.size ?? 0) + (reference?.size ?? 0)
   const speeds = SPEEDS.find(([, , slow, ramps]) => slow === (o.slow_motion ?? null) && ramps === (o.speed_ramps ?? null))?.[0] ?? 'auto'
-    + (reference ? reference.size : 0)
+  const set = (change: Partial<Options>) => setO({ ...o, ...change })
+  const last = step === STEPS.length - 1
 
-  return (
-    <form className="new" onSubmit={start}>
-      <div className="toggle modes" role="group" aria-label="What are you making?">
-        <button type="button" aria-pressed={!montage} onClick={() => switchTo('talking')}>Talking video</button>
-        <button type="button" aria-pressed={montage} onClick={() => switchTo('montage')}>Montage of clips and photos</button>
+  const footage = (
+    <>
+      <div className="mode-cards" role="radiogroup" aria-label="What are you making?">
+        {([['talking', 'talk', 'Talking video', 'Someone speaking. Pauses cut, speaker framed, captions added.'],
+          ['montage', 'film', 'Montage', 'Clips and photos from a trip or event, cut to the beat of a song.']] as const).map(([m, icon, title, text]) => (
+          <button key={m} type="button" role="radio" aria-checked={o.mode === m} className="mode-card" onClick={() => switchTo(m)}>
+            <Icon name={icon} size={22} />
+            <strong>{title}</strong>
+            <small>{text}</small>
+          </button>
+        ))}
       </div>
-      <h2>{montage ? 'Make a montage' : 'Edit a talking video'}</h2>
-      <p className="lead">
-        {montage
-          ? 'Choose videos and photos from a trip or an event, and a song if you like. The editor picks the best moments and cuts them to the beat.'
-          : 'Choose a video of someone speaking, or several to join in order. The editor cuts the pauses, frames the speaker and adds captions.'}
-      </p>
       {offered.length > 0 && (
         <div className="presets" role="group" aria-label="What kind of video is it?">
-          <strong>What kind of video?</strong>
-          <span className="examples">
-            <button type="button" aria-pressed={o.preset === 'none'} onClick={() => pick('none')}>
+          <span className="field-label">What kind of video?</span>
+          <span className="chips">
+            <button type="button" className="chip" aria-pressed={o.preset === 'none'} onClick={() => pick('none')}>
               {montage ? 'Any montage' : 'Any talking video'}
             </button>
             {offered.map((x) => (
-              <button key={x.name} type="button" aria-pressed={o.preset === x.name} onClick={() => pick(x.name)}>{x.title}</button>
+              <button key={x.name} type="button" className="chip" aria-pressed={o.preset === x.name} onClick={() => pick(x.name)}>{x.title}</button>
             ))}
           </span>
-          {chosen && <small>{chosen.blurb} The choices below are filled in for it, and you can still change them.</small>}
+          {chosen && <small className="hint">{chosen.blurb} Its choices are filled in on the next step.</small>}
         </div>
       )}
       <label
-        className={'drop' + (over ? ' over' : '')}
+        className={'drop' + (over ? ' over' : '') + (ready ? ' has' : '')}
         onDragOver={(e) => { e.preventDefault(); setOver(true) }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files) }}
@@ -160,127 +174,86 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
           accept={montage ? 'video/*,image/*,audio/*,.mkv' : 'video/*,audio/*,.mkv'}
           onChange={(e) => { add(e.target.files); e.target.value = '' }}
         />
+        <span className="drop-icon"><Icon name="upload" size={26} /></span>
         <strong>
           {montage
             ? files.length ? `${files.length} file(s) chosen. Drop or click to add more` : 'Drop videos and photos here, or click to choose'
             : files.length === 1 ? `${files[0].name}. Add more videos to join them` : files.length
               ? `${files.length} videos, joined in this order. Drop or click to add more` : 'Drop a video here, or click to choose'}
         </strong>
-        <span>{size ? `${(size / 1e6).toFixed(1)} MB. ` : ''}Your files stay on this computer.</span>
+        <span>{total ? `${bytes(total)} · ` : ''}Your files stay on this computer.</span>
       </label>
-
       {(montage ? files.length > 0 : files.length > 1) && (
         <ol className="chosen" aria-label="Chosen files, in the order they will appear">
           {files.map((f, i) => (
             <li key={f.name + f.size}>
+              <span className="num">{i + 1}</span>
               <Preview file={f} />
               <span className="name">{f.name}</span>
-              <button type="button" aria-label={`Move ${f.name} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-              <button type="button" aria-label={`Move ${f.name} later`} disabled={i === files.length - 1} onClick={() => move(i, 1)}>↓</button>
-              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}>✕</button>
+              <button type="button" className="icon-btn" aria-label={`Move ${f.name} earlier`} disabled={i === 0} onClick={() => move(i, -1)}><Icon name="up" size={16} /></button>
+              <button type="button" className="icon-btn" aria-label={`Move ${f.name} later`} disabled={i === files.length - 1} onClick={() => move(i, 1)}><Icon name="down" size={16} /></button>
+              <button type="button" className="icon-btn" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}><Icon name="x" size={16} /></button>
             </li>
           ))}
         </ol>
       )}
-      <div className="song">
-          <strong>Music</strong>
-          <span className="name">{music ? music.name : montage ? 'No song chosen. The clips keep their own sound.'
-            : 'Optional: a song to play quietly under the talking. It dips whenever someone speaks.'}</span>
-          <label className="button">
-            {music ? 'Change' : 'Choose a song'}
-            <input type="file" accept="audio/*" hidden onChange={(e) => { if (e.target.files?.[0]) setMusic(e.target.files[0]); e.target.value = '' }} />
-          </label>
-          {music && <button type="button" onClick={() => setMusic(undefined)}>Remove</button>}
-        </div>
-      {(montage || music) && <p className="hint">Use music you have the right to use. The song is never uploaded anywhere.</p>}
+      <Extra icon="music" title="Music" file={music} label="Choose a song" accept="audio/*" choose={setMusic} clear={() => setMusic(undefined)}
+        empty={montage ? 'Optional. Without a song, the clips keep their own sound.' : 'Optional: plays quietly under the talking and dips whenever someone speaks.'} />
+      {music && <p className="hint">Use music you have the right to use. The song never leaves this computer.</p>}
+    </>
+  )
 
-      <div className="song">
-        <strong>Copy a style</strong>
-        <span className="name">
-          {reference ? reference.name : 'Optional: a video whose editing you like. Its pace, colour, shape and captions are copied.'}
-        </span>
-        <label className="button">
-          {reference ? 'Change' : 'Choose a video'}
-          <input type="file" accept="video/*,.mkv" hidden onChange={(e) => { if (e.target.files?.[0]) setReference(e.target.files[0]); e.target.value = '' }} />
-        </label>
-        {reference && <button type="button" onClick={() => setReference(undefined)}>Remove</button>}
-      </div>
-      {reference && <p className="hint">Only its style is copied. None of its footage or music goes into your video. A written request below still wins.</p>}
+  const style = (
+    <>
       <label className="ask">
-        <span><strong>Describe what you want</strong> (optional)</span>
+        <span className="field-label">Describe what you want <em>optional</em></span>
         <textarea
-          rows={2} maxLength={600} value={o.prompt ?? ''}
+          rows={3} maxLength={600} value={o.prompt ?? ''}
           placeholder={montage ? 'For example: 30 seconds, cinematic, start with the best shot' : 'For example: under a minute, fast, big captions'}
-          onChange={(e) => setO({ ...o, prompt: e.target.value || null })}
+          onChange={(e) => set({ prompt: e.target.value || null })}
         />
-        <span className="examples">
+        <span className="chips small">
           {EXAMPLES[o.mode].map((x) => (
-            <button key={x} type="button" onClick={() => setO({ ...o, prompt: x })}>{x}</button>
+            <button key={x} type="button" className="chip" onClick={() => set({ prompt: x })}>{x}</button>
           ))}
         </span>
-        <small>The editor understands the kind of video, length, pace, shape, colour look, captions, zooms, transitions, slow motion, speed, sound and titles (put the words in quotes). Anything you write here wins over the choices below.</small>
+        <small className="hint">The editor understands the kind of video, length, pace, shape, colour, captions, zooms, transitions, slow motion,
+          speed, sound and titles (put the words in quotes). What you write wins over the choices below.</small>
       </label>
-      <fieldset className="titles">
-        <legend>Titles (optional)</legend>
-        <label>Opening title
-          <input maxLength={80} value={o.title ?? ''} placeholder={chosen?.hints.title ?? (montage ? 'Goa 2026' : 'How to fix a bike chain')}
-            onChange={(e) => setO({ ...o, title: e.target.value || null })} />
-        </label>
-        <label>Line under it
-          <input maxLength={80} value={o.subtitle ?? ''} placeholder={chosen?.hints.subtitle ?? 'A family trip'} disabled={!o.title}
-            onChange={(e) => setO({ ...o, subtitle: e.target.value || null })} />
-        </label>
-        <label>Closing words
-          <input maxLength={80} value={o.end_text ?? ''} placeholder={chosen?.hints.end_text ?? 'Thanks for watching'}
-            onChange={(e) => setO({ ...o, end_text: e.target.value || null })} />
-        </label>
-        <label>Lettering
-          <select value={o.title_style ?? chosen?.lettering ?? 'bold'} onChange={(e) => setO({ ...o, title_style: e.target.value as TitleStyle })}>
-            {LETTERING.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-          </select>
-        </label>
-        <small>The title shows over the first seconds and the closing words over the last. You can add text at any moment once the video is made.</small>
-      </fieldset>
+      <div className="field">
+        <span className="field-label">Shape</span>
+        <div className="shapes" role="radiogroup" aria-label="Shape">
+          {SHAPES.map(([v, name, use]) => (
+            <button key={v} type="button" role="radio" aria-checked={o.aspect === v} className="shape" onClick={() => set({ aspect: v })}>
+              <span className={'frame f' + v.replace(':', '-')} aria-hidden />
+              <strong>{name}</strong>
+              <small>{use}</small>
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="fields">
-        <label>Shape
-          <select value={o.aspect} onChange={(e) => setO({ ...o, aspect: e.target.value as Options['aspect'] })}>
-            <option value="9:16">Vertical 9:16 (Reels, Shorts)</option>
-            <option value="16:9">Wide 16:9 (YouTube)</option>
-            <option value="1:1">Square 1:1</option>
-            <option value="original">Same as the {montage ? 'first file' : 'original'}</option>
-          </select>
-        </label>
         <label>Colour
-          <select value={o.look ?? 'none'} onChange={(e) => setO({ ...o, look: e.target.value === 'none' ? null : e.target.value as Look })}>
+          <select value={o.look ?? 'none'} onChange={(e) => set({ look: e.target.value === 'none' ? null : e.target.value as Look })}>
             {LOOKS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
           </select>
         </label>
         <label>Pace
-          <select value={o.pace} onChange={(e) => setO({ ...o, pace: e.target.value as Options['pace'] })}>
-            {montage ? (
-              <>
-                <option value="relaxed">Relaxed: long shots</option>
-                <option value="normal">Normal</option>
-                <option value="fast">Fast: quick cuts</option>
-              </>
-            ) : (
-              <>
-                <option value="relaxed">Relaxed: cut long pauses only</option>
-                <option value="normal">Normal</option>
-                <option value="fast">Fast: cut almost every pause</option>
-              </>
-            )}
+          <select value={o.pace} onChange={(e) => set({ pace: e.target.value as Options['pace'] })}>
+            <option value="relaxed">{montage ? 'Relaxed: long shots' : 'Relaxed: cut long pauses only'}</option>
+            <option value="normal">Normal</option>
+            <option value="fast">{montage ? 'Fast: quick cuts' : 'Fast: cut almost every pause'}</option>
           </select>
         </label>
         {montage ? (
           <>
             <label>Length
-              <select value={o.length} onChange={(e) => setO({ ...o, length: Number(e.target.value) })}>
+              <select value={o.length} onChange={(e) => set({ length: Number(e.target.value) })}>
                 {[15, 30, 45, 60, 90].map((n) => <option key={n} value={n}>About {n} seconds</option>)}
               </select>
             </label>
             <label>Transitions
-              <select value={o.transitions} onChange={(e) => setO({ ...o, transitions: e.target.value as TransitionStyle })}>
+              <select value={o.transitions} onChange={(e) => set({ transitions: e.target.value as TransitionStyle })}>
                 <option value="auto">Chosen for the pace</option>
                 {TRANSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
               </select>
@@ -288,7 +261,7 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
             <label>Speed effects
               <select value={speeds} onChange={(e) => {
                 const [, , slow_motion, speed_ramps] = SPEEDS.find(([v]) => v === e.target.value)!
-                setO({ ...o, slow_motion, speed_ramps })
+                set({ slow_motion, speed_ramps })
               }}>
                 {SPEEDS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
               </select>
@@ -296,62 +269,117 @@ export function NewVideo({ created }: { created: (p: Project) => void }) {
           </>
         ) : (
           <>
-          {files.length > 1 && (
-            <label>Between files
-              <select value={o.transitions === 'auto' ? 'between' : o.transitions}
-                onChange={(e) => setO({ ...o, transitions: e.target.value as TransitionStyle })}>
-                <option value="between">A dissolve</option>
-                <option value="none">Straight cuts</option>
-                <option value="fade_black">Fade through black</option>
+            {files.length > 1 && (
+              <label>Between files
+                <select value={o.transitions === 'auto' ? 'between' : o.transitions} onChange={(e) => set({ transitions: e.target.value as TransitionStyle })}>
+                  <option value="between">A dissolve</option>
+                  <option value="none">Straight cuts</option>
+                  <option value="fade_black">Fade through black</option>
+                </select>
+              </label>
+            )}
+            <label>Spoken language
+              <select value={o.language ?? ''} onChange={(e) => set({ language: e.target.value || null })}>
+                {LANGUAGES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
               </select>
             </label>
-          )}
-          {o.captions && (
-            <label>Caption style
-              <select value={o.caption_style ?? chosen?.talking?.caption_style ?? 'line'}
-                onChange={(e) => setO({ ...o, caption_style: e.target.value as CaptionStyle })}>
-                {CAPTION_STYLES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-              </select>
-            </label>
-          )}
-          <label>Spoken language
-            <select value={o.language ?? ''} onChange={(e) => setO({ ...o, language: e.target.value || null })}>
-              {LANGUAGES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-            </select>
-          </label>
           </>
         )}
       </div>
-      <div className="checks">
+      {!montage && o.captions && (
+        <div className="field">
+          <span className="field-label">Caption style</span>
+          <Segmented label="Caption style" value={o.caption_style ?? chosen?.talking?.caption_style ?? 'line'}
+            options={CAPTION_STYLES} onChange={(v) => set({ caption_style: v as CaptionStyle })} />
+        </div>
+      )}
+      <div className="switches">
         {montage ? (
           <>
-            {check('zooms', 'Add slow zooms')}
-            {music && check('keep_sound', 'Keep the clips’ own sound, quietly, under the song')}
-            <label className="check">
-              <input type="checkbox" checked={o.steady !== false} onChange={(e) => setO({ ...o, steady: e.target.checked ? null : false })} />
-              Steady shaky shots
-            </label>
-            <label className="check">
-              <input type="checkbox" checked={!!o.sound_effects} onChange={(e) => setO({ ...o, sound_effects: e.target.checked })} />
-              Whooshes on moving transitions
-            </label>
+            <Switch label="Slow zooms" hint="A gentle push in on shots and photos" checked={o.zooms} onChange={(v) => set({ zooms: v })} />
+            {music && <Switch label="Keep the clips’ own sound" hint="Quietly, under the song" checked={o.keep_sound} onChange={(v) => set({ keep_sound: v })} />}
+            <Switch label="Steady shaky shots" checked={o.steady !== false} onChange={(v) => set({ steady: v ? null : false })} />
+            <Switch label="Whooshes" hint="On moving transitions and speed ramps" checked={!!o.sound_effects} onChange={(v) => set({ sound_effects: v })} />
           </>
         ) : (
           <>
-            {check('captions', 'Add captions')}
-            {check('zooms', 'Add zooms')}
-            {check('remove_fillers', 'Cut “um” and “uh”')}
-            <label className="check">
-              <input type="checkbox" checked={o.clean_sound !== false} onChange={(e) => setO({ ...o, clean_sound: e.target.checked ? null : false })} />
-              Take out background noise
-            </label>
+            <Switch label="Captions" checked={o.captions} onChange={(v) => set({ captions: v })} />
+            <Switch label="Zooms" hint="Punch in and out between sentences" checked={o.zooms} onChange={(v) => set({ zooms: v })} />
+            <Switch label="Cut “um” and “uh”" checked={o.remove_fillers} onChange={(v) => set({ remove_fillers: v })} />
+            <Switch label="Take out background noise" checked={o.clean_sound !== false} onChange={(v) => set({ clean_sound: v ? null : false })} />
           </>
         )}
       </div>
+    </>
+  )
+
+  const extras = (
+    <>
+      <fieldset className="titles">
+        <legend>Titles <em>optional</em></legend>
+        <label>Opening title
+          <input maxLength={80} value={o.title ?? ''} placeholder={chosen?.hints.title ?? (montage ? 'Goa 2026' : 'How to fix a bike chain')}
+            onChange={(e) => set({ title: e.target.value || null })} />
+        </label>
+        <label>Line under it
+          <input maxLength={80} value={o.subtitle ?? ''} placeholder={chosen?.hints.subtitle ?? 'A family trip'} disabled={!o.title}
+            onChange={(e) => set({ subtitle: e.target.value || null })} />
+        </label>
+        <label>Closing words
+          <input maxLength={80} value={o.end_text ?? ''} placeholder={chosen?.hints.end_text ?? 'Thanks for watching'}
+            onChange={(e) => set({ end_text: e.target.value || null })} />
+        </label>
+        <label>Lettering
+          <select value={o.title_style ?? chosen?.lettering ?? 'bold'} onChange={(e) => set({ title_style: e.target.value as TitleStyle })}>
+            {LETTERING.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </select>
+        </label>
+        <small className="hint">The title shows over the first seconds and the closing words over the last. You can add text at any moment once the video is made.</small>
+      </fieldset>
+      <Extra icon="copy" title="Copy a style" file={reference} label="Choose a video" accept="video/*,.mkv" choose={setReference}
+        clear={() => setReference(undefined)}
+        empty="Optional: a video whose editing you like. Its pace, colour, shape and captions are copied." />
+      {reference && <p className="hint">Only its style is copied. None of its footage or music goes into your video. A written request still wins.</p>}
+    </>
+  )
+
+  return (
+    <form className="new" onSubmit={(e) => { e.preventDefault(); if (last) start(); else setStep(step + 1) }}>
+      <header className="new-head">
+        <div>
+          <h2>{montage ? 'New montage' : 'New talking video'}</h2>
+          <p className="lead">
+            {montage ? 'The editor picks the best moments and cuts them to the beat.'
+              : 'The editor cuts the pauses, frames the speaker and adds captions.'}
+          </p>
+        </div>
+        <ol className="stepper" aria-label="Steps">
+          {STEPS.map((name, i) => (
+            <li key={name}>
+              <button type="button" aria-current={i === step ? 'step' : undefined} className={i < step ? 'done' : ''}
+                disabled={i > 0 && !ready} onClick={() => setStep(i)}>
+                <span className="step-num">{i < step ? <Icon name="check" size={14} /> : i + 1}</span>{name}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </header>
+      <div className="step-body">{[footage, style, extras][step]}</div>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary big" disabled={!ready || sending}>
-        {sending ? 'Copying the files…' : montage ? 'Make montage' : 'Auto edit'}
-      </button>
+      <footer className="step-foot">
+        {step > 0 && <button type="button" onClick={() => setStep(step - 1)}><Icon name="left" size={16} /> Back</button>}
+        <span className="grow" />
+        {!ready && <small className="hint">{montage ? 'Add some videos or photos to go on' : 'Add a video to go on'}</small>}
+        {ready && !last && (
+          <button type="button" className="ghost" disabled={sending} onClick={start}>
+            <Icon name="sparkles" size={16} /> Make it now
+          </button>
+        )}
+        <button className="primary big" disabled={!ready || sending}>
+          {sending ? 'Copying the files…' : last ? <><Icon name="sparkles" size={16} /> {montage ? 'Make montage' : 'Auto edit'}</>
+            : <>Next: {STEPS[step + 1]} <Icon name="right" size={16} /></>}
+        </button>
+      </footer>
     </form>
   )
 }

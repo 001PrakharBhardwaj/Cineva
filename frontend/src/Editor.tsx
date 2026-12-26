@@ -1,18 +1,25 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
-  api, CAPTION_STYLES, LETTERING, LOOKS, TRANSITIONS, seconds, size, type CaptionStyle, type Title, type TitleStyle, type Caption, type Clip, type ExportFile, type Look, type Plan, type Project, type Quality, type SavedPlan,
-  type Shape, type TransitionStyle,
+  api, CAPTION_STYLES, LETTERING, LOOKS, TRANSITIONS, seconds, size, type Caption, type CaptionStyle, type Clip, type ExportFile,
+  type Look, type Plan, type Project, type Quality, type SavedPlan, type Shape, type Title, type TitleStyle, type TransitionStyle,
 } from './api'
+import { clock, Group, Icon, Segmented, Switch } from './ui'
 
 const time = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 const text = (c: Caption) => c.words.map((w) => w.text).join(' ')
 const middle = (c: Caption) => (c.words[0].start + c.words[c.words.length - 1].end) / 2
 const UNDER_MUSIC = 0.25
 const CHANGES = {
-  talking: ['Cut the intro', 'Make it 30 seconds', 'Cut the part where I say …', 'Make the captions bigger', 'Warmer colours', 'Undo'],
-  montage: ['Shorten the intro', 'Replace the last shot', 'Move shot 3 to the start', 'Make it 20 seconds', 'Music quieter', 'Undo'],
+  talking: ['Cut the intro', 'Make it 30 seconds', 'Cut the part where I say …', 'Make the captions bigger', 'Play it at 1.25x', 'Undo'],
+  montage: ['Shorten the intro', 'Replace the last shot', 'Slow motion on shot 2', 'Make it 20 seconds', 'Music quieter', 'Undo'],
 }
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+// How each colour look roughly appears, for the swatches: the real look is made by the renderer.
+const LOOK_CSS: Record<Look, string> = {
+  none: 'none', warm: 'sepia(.28) saturate(1.15) hue-rotate(-6deg)', cool: 'saturate(.9) hue-rotate(12deg) brightness(1.02)',
+  cinematic: 'contrast(1.12) saturate(.82) sepia(.12)', bright: 'brightness(1.12) contrast(1.04) saturate(1.1)',
+  moody: 'brightness(.82) contrast(1.18) saturate(.72)', black_and_white: 'grayscale(1) contrast(1.15)', vivid: 'saturate(1.45) contrast(1.06)',
+}
 
 /** Put new words on an old caption, sharing its time out when the word count changes. */
 function reword(c: Caption, value: string): Caption {
@@ -46,8 +53,7 @@ function Exports({ project, act, editable }: { project: Project; act: (w: () => 
   if (!editable && !files.length) return null
   const same = shape === 'same' && quality === 'standard'
   return (
-    <div className="exports">
-      <strong>Export</strong>
+    <Group title="Other versions" icon="layers">
       {editable && (
         <div className="row">
           <select aria-label="Shape" value={shape} onChange={(e) => setShape(e.target.value as Shape)}>
@@ -56,33 +62,34 @@ function Exports({ project, act, editable }: { project: Project; act: (w: () => 
           <select aria-label="Quality" value={quality} onChange={(e) => setQuality(e.target.value as Quality)}>
             {QUALITIES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
           </select>
-          <button disabled={same} title={same ? 'That is the video above: use Download' : ''}
+          <button disabled={same} title={same ? 'That is the video itself: use Download' : ''}
             onClick={() => act(() => api.exportVideo(id, shape, quality))}>Make it</button>
         </div>
       )}
       {files.length > 0 && (
-        <ul>
+        <ul className="files">
           {files.map((f) => (
             <li key={f.file}>
-              <a href={`/api/projects/${id}/exports/${f.file}`}>{shapeName(f.shape)}, {qualityName(f.quality)}</a>
-              <small> {size(f.bytes)}</small>
+              <a href={`/api/projects/${id}/exports/${f.file}`}><Icon name="download" size={15} /> {shapeName(f.shape)}, {qualityName(f.quality)}</a>
+              <small>{size(f.bytes)}</small>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </Group>
   )
 }
 
 type Props = { project: Project; refresh: () => Promise<void>; close: () => void }
 type Original = { file: string; t: number }
+type Span = { id: string; start: number; end: number; clip: Clip }
 
 /** Where each clip that is in the video starts and ends in the finished video, as the renderer counts it. */
-function spans(plan: Plan) {
+function spans(plan: Plan): Span[] {
   let at = 0
   return plan.clips.filter((c) => c.enabled).map((c) => {
     const length = Math.max(1, Math.round(seconds(c) * plan.fps)) / plan.fps
-    const span = { id: c.id, start: at, end: at + length }
+    const span = { id: c.id, start: at, end: at + length, clip: c }
     at += length
     return span
   })
@@ -114,55 +121,91 @@ function Titles({ plan, setPlan, now }: { plan: Plan; setPlan: (p: Plan) => void
   const opening = main('opening'), ending = main('ending')
   const texts = plan.titles.filter((t) => t.kind === 'text').sort((a, b) => (when(a) ?? 1e9) - (when(b) ?? 1e9))
   return (
-    <details className="titles-panel" open={plan.titles.length > 0}>
-      <summary>Titles and text{plan.titles.length ? ` (${plan.titles.length})` : ''}</summary>
-      <div className="fields">
-        <label>Opening title
-          <input maxLength={80} value={opening?.text ?? ''} placeholder="None" onChange={(e) => setMain('opening', e.target.value)} />
-        </label>
-        <label>Line under it
-          <input maxLength={80} value={opening?.sub ?? ''} placeholder="None" disabled={!opening}
-            onChange={(e) => opening && edit(opening, { sub: e.target.value || null })} />
-        </label>
-        <label>Closing words
-          <input maxLength={80} value={ending?.text ?? ''} placeholder="None" onChange={(e) => setMain('ending', e.target.value)} />
-        </label>
-        <label>Lettering
-          <select value={plan.title_style} onChange={(e) => setPlan({ ...plan, title_style: e.target.value as TitleStyle })}>
-            {LETTERING.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-          </select>
-        </label>
+    <>
+      <Group title="Titles" icon="text">
+        <div className="stack">
+          <label>Opening title
+            <input maxLength={80} value={opening?.text ?? ''} placeholder="None" onChange={(e) => setMain('opening', e.target.value)} />
+          </label>
+          <label>Line under it
+            <input maxLength={80} value={opening?.sub ?? ''} placeholder="None" disabled={!opening}
+              onChange={(e) => opening && edit(opening, { sub: e.target.value || null })} />
+          </label>
+          <label>Closing words
+            <input maxLength={80} value={ending?.text ?? ''} placeholder="None" onChange={(e) => setMain('ending', e.target.value)} />
+          </label>
+          <div>
+            <span className="field-label">Lettering</span>
+            <Segmented label="Lettering" value={plan.title_style} options={LETTERING} onChange={(v) => setPlan({ ...plan, title_style: v as TitleStyle })} />
+          </div>
+        </div>
+      </Group>
+      <Group title="Text on the picture" icon="pen" aside={<button className="small" onClick={addText}><Icon name="plus" size={14} /> Add at playhead</button>}>
+        {texts.length === 0 && <p className="hint">Pause the video where you want words, then press “Add at playhead”. Text stays with its shot when shots move.</p>}
+        {texts.length > 0 && (
+          <ul className="texts">
+            {texts.map((t) => {
+              const at = when(t)
+              return (
+                <li key={t.id} className={at == null ? 'cut' : ''}>
+                  <span className="time">{at == null ? 'hidden' : time(at)}</span>
+                  <input maxLength={80} value={t.text} aria-label="Text" onChange={(e) => edit(t, { text: e.target.value })} />
+                  <select aria-label="Where on the picture" value={t.position} onChange={(e) => edit(t, { position: e.target.value as Title['position'] })}>
+                    <option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option>
+                  </select>
+                  <select aria-label="How long" value={t.seconds} onChange={(e) => edit(t, { seconds: Number(e.target.value) })}>
+                    {[1.5, 2.5, 4, 6].map((n) => <option key={n} value={n}>{n} s</option>)}
+                  </select>
+                  <button className="icon-btn" aria-label={`Remove “${t.text}”`} onClick={() => put(plan.titles.filter((x) => x !== t))}><Icon name="x" size={15} /></button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Group>
+    </>
+  )
+}
+
+/** The finished video as a strip of its shots, each as wide as it lasts, with the playhead on it. */
+function Timeline({ parts, now, selected, pick, thumb, montage, names, captions }: {
+  parts: Span[]; now: number; selected: string | null; pick: (s: Span) => void; thumb: (c: Clip) => string; montage: boolean
+  names: Record<string, string>; captions: Caption[]
+}) {
+  const total = parts.length ? parts[parts.length - 1].end : 0
+  if (!total) return null
+  const marks = Array.from({ length: Math.floor(total / (total > 60 ? 10 : 5)) + 1 }, (_, i) => i * (total > 60 ? 10 : 5))
+  const said = (c: Clip) => captions.filter((x) => x.source === c.source && middle(x) >= c.start && middle(x) < c.end).map(text).join(' ')
+  return (
+    <div className="timeline" aria-label="Timeline of the edited video">
+      <div className="ruler" aria-hidden>
+        {marks.map((m) => <span key={m} style={{ left: `${(m / total) * 100}%` }}>{clock(m)}</span>)}
       </div>
-      {texts.length > 0 && (
-        <ul className="texts">
-          {texts.map((t) => {
-            const at = when(t)
-            return (
-              <li key={t.id} className={at == null ? 'cut' : ''}>
-                <span className="time">{at == null ? 'hidden' : time(at)}</span>
-                <input maxLength={80} value={t.text} aria-label="Text" onChange={(e) => edit(t, { text: e.target.value })} />
-                <select aria-label="Where on the picture" value={t.position} onChange={(e) => edit(t, { position: e.target.value as Title['position'] })}>
-                  <option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option>
-                </select>
-                <select aria-label="How long" value={t.seconds} onChange={(e) => edit(t, { seconds: Number(e.target.value) })}>
-                  {[1.5, 2.5, 4, 6].map((n) => <option key={n} value={n}>{n} s</option>)}
-                </select>
-                <button aria-label={`Remove “${t.text}”`} onClick={() => put(plan.titles.filter((x) => x !== t))}>✕</button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      <p className="hint">
-        <button onClick={addText}>Add text here</button> adds text where the edited video is paused. Text stays with its shot when shots
-        move, and is hidden while that shot is cut.
-      </p>
-    </details>
+      <div className={'track' + (montage ? ' shots-track' : ' talk-track')}>
+        {parts.map((s, i) => {
+          const c = s.clip
+          const badge = c.speed_to ? 'Ramp' : c.speed < 1 ? 'Slow' : c.speed > 1 ? `${c.speed}×` : null
+          return (
+            <button key={s.id} className={'block' + (selected === s.id ? ' selected' : '') + (c.transition !== 'cut' ? ' joined' : '')}
+              style={{ flexGrow: s.end - s.start, backgroundImage: montage ? `url(${thumb(c)})` : undefined }}
+              title={`${montage ? `Shot ${i + 1}, ${names[c.source] ?? c.source}` : said(c) || 'No speech'} · ${(s.end - s.start).toFixed(1)}s`}
+              onClick={() => pick(s)}>
+              {montage ? <span className="block-num">{i + 1}</span> : <span className="block-words">{said(c)}</span>}
+              {badge && <span className={'block-badge ' + (c.speed_to ? 'ramp' : c.speed < 1 ? 'slow' : 'fast')}>{badge}</span>}
+              {c.hold > 0 && <span className="block-badge hold">Freeze</span>}
+            </button>
+          )
+        })}
+        <span className="playhead" style={{ left: `${Math.min(100, (now / total) * 100)}%` }} aria-hidden />
+      </div>
+    </div>
   )
 }
 
 /** Titles left empty are dropped rather than refused. */
 const tidy = (p: Plan): Plan => ({ ...p, titles: p.titles.filter((t) => t.text.trim()).map((t) => ({ ...t, text: t.text.trim() })) })
+
+type Tab = 'edit' | 'picture' | 'sound' | 'text' | 'share'
 
 export function Editor({ project, refresh, close }: Props) {
   const [saved, setSaved] = useState<SavedPlan>()
@@ -171,6 +214,10 @@ export function Editor({ project, refresh, close }: Props) {
   const [song, setSong] = useState<Plan['music']>(null)
   const [error, setError] = useState('')
   const [ask, setAsk] = useState('')
+  const [tab, setTab] = useState<Tab>('edit')
+  const [now, setNow] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
   const askBox = useRef<HTMLInputElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const { id, status, rendered } = project
@@ -196,8 +243,14 @@ export function Editor({ project, refresh, close }: Props) {
     return () => { live = false }
   }, [id, status, rendered, hasMusic])
 
+  // The chosen part is shown in the list beside the timeline.
+  useEffect(() => {
+    if (selected) document.getElementById('part-' + selected)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [selected, tab])
+
   async function act(work: () => Promise<unknown>) {
     setError('')
+    setMenu(false)
     try {
       await work()
       await refresh()
@@ -231,46 +284,63 @@ export function Editor({ project, refresh, close }: Props) {
 
   const deleted = !!project.originals_deleted
   const header = (
-    <header>
-      <h2>{project.name}</h2>
-      <button className="quiet" onClick={rename}>Rename</button>
+    <header className="studio-head">
+      <div className="title">
+        <h2>{project.name}</h2>
+        <button className="icon-btn" aria-label="Rename" title="Rename" onClick={rename}><Icon name="pen" size={15} /></button>
+        <span className={'badge ' + status}>{{ working: 'Working', ready: 'Ready', failed: 'Failed' }[status]}</span>
+      </div>
       <span className="grow" />
-      {status === 'ready' && <a className="button primary" href={`/api/projects/${id}/result.video?download=true`}>Download</a>}
-      {status === 'ready' && !deleted && <button onClick={forget}>Delete originals</button>}
-      {status !== 'working' && <button onClick={remove}>Delete</button>}
+      {status === 'ready' && (
+        <a className="button primary" href={`/api/projects/${id}/result.video?download=true`}><Icon name="download" size={16} /> Download</a>
+      )}
+      {status !== 'working' && (
+        <div className="menu-wrap">
+          <button className="icon-btn" aria-label="More" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="more" /></button>
+          {menu && (
+            <div className="menu" role="menu">
+              <button role="menuitem" onClick={() => { setMenu(false); rename() }}><Icon name="pen" size={15} /> Rename</button>
+              {status === 'ready' && !deleted && <button role="menuitem" onClick={forget}><Icon name="copy" size={15} /> Delete originals</button>}
+              <button role="menuitem" className="danger" onClick={remove}><Icon name="trash" size={15} /> Delete project</button>
+            </div>
+          )}
+        </div>
+      )}
     </header>
   )
 
   if (status === 'working')
     return (
-      <>
+      <div className="studio">
         {header}
         <div className="working" role="status">
+          <span className="spinner" aria-hidden />
           <strong>{project.stage}</strong>
-          <progress value={project.progress} aria-label="Progress" />
-          <span>You can leave this page open and carry on with something else.</span>
+          <div className="bar-track"><span style={{ width: `${project.progress * 100}%` }} /></div>
+          <span className="percent">{Math.round(project.progress * 100)}%</span>
+          <small>You can leave this page open and carry on with something else.</small>
           <button disabled={project.stage === 'Stopping'} onClick={() => act(() => api.stop(id))}>
             {project.stage === 'Stopping' ? 'Stopping…' : 'Stop'}
           </button>
           {error && <p className="error" role="alert">{error}</p>}
         </div>
-      </>
+      </div>
     )
 
   if (deleted)
     return (
-      <>
+      <div className="studio">
         {header}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="editor">
-          <section className="preview">
-            <video controls key={`v${rendered}`} src={`/api/projects/${id}/result.video?v=${rendered}`} />
+        <div className="studio-body single">
+          <section className="stage">
+            <div className="viewer"><video controls key={`v${rendered}`} src={`/api/projects/${id}/result.video?v=${rendered}`} /></div>
             <p className="note">Your original files were deleted from the editor, so this video can't be changed any more.
               The finished video and its exports are kept until you delete the project.</p>
             <Exports project={project} act={act} editable={false} />
           </section>
         </div>
-      </>
+      </div>
     )
 
   const changed = saved && plan && plan !== saved.plan
@@ -287,6 +357,7 @@ export function Editor({ project, refresh, close }: Props) {
   const sourceUrl = (file: string) =>
     several ? `/api/projects/${id}/files/${encodeURIComponent(file)}` : `/api/projects/${id}/source.video`
   const isPhoto = (c: Clip) => project.files?.find((f) => f.file === c.source)?.kind === 'photo'
+  const thumb = (c: Clip) => `/api/projects/${id}/thumb/${encodeURIComponent(c.source)}?t=${((c.start + c.end) / 2).toFixed(1)}`
 
   function music(on: boolean) {
     if (!montage) return setPlan({ ...plan!, music: on ? song! : null })  // the voice stays as it is
@@ -300,9 +371,26 @@ export function Editor({ project, refresh, close }: Props) {
   }
   const speedName = (c: Clip) => (c.speed_to ? 'ramp' : c.speed < 1 ? 'slow' : 'normal')
   const talkSpeed = plan?.clips[0]?.speed ?? 1
+  const parts = plan ? spans(plan) : []
+  // A shot from the middle of the video shows the colour looks: openings are often dark or plain.
+  const shown = plan ? plan.clips.filter((c) => c.enabled) : []
+  const cover = shown.length ? shown[Math.floor(shown.length / 2)] : plan?.clips[0] ?? null
+
+  /** A part chosen on the timeline: the edited video jumps there, and the list shows it. */
+  function pick(s: Span) {
+    setSelected(s.id)
+    setTab('edit')
+    if (original) setOriginal(null)
+    setTimeout(() => {
+      if (video.current) video.current.currentTime = s.start + 0.02
+    })
+  }
+
+  const TABS: [Tab, string, string][] = [['edit', montage ? 'Shots' : 'Parts', 'scissors'], ['picture', 'Picture', 'palette'],
+    ['sound', 'Sound', 'music'], ['text', montage ? 'Text' : 'Captions', 'text'], ['share', 'Share', 'share']]
 
   return (
-    <>
+    <div className="studio">
       {header}
       {status === 'failed' && (
         <p className="error" role="alert">
@@ -311,57 +399,61 @@ export function Editor({ project, refresh, close }: Props) {
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {plan && saved && (
-        <div className="editor">
-          <section className="preview">
-            <div className="toggle">
-              <button aria-pressed={!original} onClick={() => setOriginal(null)}>Edited</button>
-              <button aria-pressed={!!original} onClick={() => setOriginal({ file: original?.file ?? project.source, t: 0 })}>
-                {several ? 'Your file' : 'Original'}
-              </button>
+        <div className="studio-body">
+          <section className="stage">
+            <div className="viewer">
+              <div className="viewer-top">
+                <Segmented label="Which video" value={original ? 'original' : 'edited'}
+                  options={[['edited', 'Edited'], ['original', several ? 'Your file' : 'Original']]}
+                  onChange={(v) => setOriginal(v === 'edited' ? null : { file: original?.file ?? project.source, t: 0 })} />
+                {original && several && <span className="which">{names[original.file]}</span>}
+                <span className="grow" />
+                <span className="durations">
+                  {project.footage != null && <>{time(project.footage)} of {montage ? 'video' : 'footage'} <Icon name="right" size={13} /> </>}
+                  <strong>{time(kept)}</strong>
+                </span>
+              </div>
+              {original && several && /\.jpg$/.test(original.file) ? (
+                <img className="still" src={sourceUrl(original.file)} alt={names[original.file]} />
+              ) : (
+                <video
+                  ref={video} controls key={original ? 'o' + original.file : `v${rendered}`}
+                  src={original ? sourceUrl(original.file) : `/api/projects/${id}/result.video?v=${rendered}`}
+                  onTimeUpdate={(e) => !original && setNow(e.currentTarget.currentTime)}
+                  onLoadedMetadata={(e) => {
+                    if (original?.t) {
+                      e.currentTarget.currentTime = original.t
+                      e.currentTarget.play()
+                    }
+                  }}
+                />
+              )}
             </div>
-            {original && several && <p className="which">{names[original.file]}</p>}
-            {original && several && /\.jpg$/.test(original.file) ? (
-              <img className="still" src={sourceUrl(original.file)} alt={names[original.file]} />
-            ) : (
-              <video
-                ref={video} controls key={original ? 'o' + original.file : `v${rendered}`}
-                src={original ? sourceUrl(original.file) : `/api/projects/${id}/result.video?v=${rendered}`}
-                onLoadedMetadata={(e) => {
-                  if (original?.t) {
-                    e.currentTarget.currentTime = original.t
-                    e.currentTarget.play()
-                  }
-                }}
-              />
-            )}
-            <p>
-              {project.footage != null && `${time(project.footage)} of ${montage ? 'video' : 'footage'}, `}
-              {time(kept)} after editing
-            </p>
+            <Timeline parts={parts} now={original ? 0 : now} selected={selected} pick={pick} thumb={thumb} montage={montage}
+              names={names} captions={plan.captions} />
             <form
-              className="change"
+              className="ask-bar"
               onSubmit={(e) => {
                 e.preventDefault()
                 const text = ask.trim()
                 if (text) act(async () => { await api.revise(id, text); setAsk('') })
               }}
             >
-              <label htmlFor="change"><strong>Ask for a change</strong></label>
-              <div className="row">
+              <div className="ask-row">
+                <Icon name="wand" />
                 <input
-                  id="change" ref={askBox} value={ask} maxLength={600} disabled={!!changed} autoComplete="off"
-                  placeholder={montage ? 'For example: replace the last shot' : 'For example: cut the intro'}
+                  id="change" ref={askBox} value={ask} maxLength={600} disabled={!!changed} autoComplete="off" aria-label="Ask for a change"
+                  placeholder={changed ? 'Update the video or discard your changes first' : montage
+                    ? 'Ask for a change, for example: replace the last shot' : 'Ask for a change, for example: cut the intro'}
                   onChange={(e) => setAsk(e.target.value)}
                 />
                 <button className="primary" disabled={!ask.trim() || !!changed}>Change</button>
               </div>
-              {changed ? (
-                <small>Update the video or discard your changes first.</small>
-              ) : (
-                <span className="examples">
+              {!changed && (
+                <span className="chips small">
                   {CHANGES[montage ? 'montage' : 'talking'].map((x) => (
                     <button
-                      key={x} type="button"
+                      key={x} type="button" className="chip"
                       onClick={() => {
                         setAsk(x.replace(' …', ' '))
                         if (x.endsWith('…')) setTimeout(() => askBox.current?.focus())
@@ -375,7 +467,7 @@ export function Editor({ project, refresh, close }: Props) {
                   <p className="asked">“{project.reply.request}”</p>
                   {project.reply.stopped && <p className="missed">Stopped. Nothing was changed.</p>}
                   {project.reply.done.length > 0 && (
-                    <ul>{project.reply.done.map((d) => <li key={d}>✓ {sentence(d)}</li>)}</ul>
+                    <ul>{project.reply.done.map((d) => <li key={d}><Icon name="check" size={15} /> {sentence(d)}</li>)}</ul>
                   )}
                   {project.reply.not_done.length > 0 && (
                     <p className="missed">
@@ -386,186 +478,223 @@ export function Editor({ project, refresh, close }: Props) {
                 </div>
               )}
             </form>
-            {plan.notes.filter((n) => !n.startsWith('Changed: ')).map((n) => <p key={n} className="note">{n}</p>)}
-            {saved.history.length > 1 && (
-              <label>Version
-                <select
-                  value={saved.number}
-                  onChange={(e) => {
-                    const n = Number(e.target.value)
-                    act(async () => { const old = await api.plan(id, n); await api.savePlan(id, old.plan, n) })
-                  }}
-                >
-                  {saved.history.map((h) => {
-                    const what = h.label ? `: ${h.label.length > 60 ? h.label.slice(0, 58) + '…' : h.label}` : ''
-                    return (
-                      <option key={h.number} value={h.number}>
-                        {h.number === saved.number ? `Version ${h.number} (now)${what}` : `Go back to version ${h.number}${what}`}
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>
+            {plan.notes.some((n) => !n.startsWith('Changed: ')) && (
+              <details className="notes">
+                <summary><Icon name="sparkles" size={15} /> What the editor did</summary>
+                {plan.notes.filter((n) => !n.startsWith('Changed: ')).map((n) => <p key={n}>{n}</p>)}
+              </details>
             )}
-            {status === 'ready' && <Exports project={project} act={act} editable />}
           </section>
-          <section className="parts" aria-label="Parts of the video">
-            <div className="bar">
-              {montage ? (
-                song && (
-                  <label className="check">
-                    <input type="checkbox" checked={!!plan.music} onChange={(e) => music(e.target.checked)} />
-                    Music: {names[song.source]}
-                  </label>
-                )
-              ) : (
-                <>
-                  <label className="check">
-                    <input type="checkbox" checked={plan.show_captions} onChange={(e) => setPlan({ ...plan, show_captions: e.target.checked })} />
-                    Show captions
-                  </label>
-                  {song && (
-                    <label className="check">
-                      <input type="checkbox" checked={!!plan.music} onChange={(e) => music(e.target.checked)} />
-                      Music: {names[song.source]}
-                    </label>
-                  )}
-                  <label className="inline">Speed
-                    <select value={talkSpeed} onChange={(e) => setPlan({ ...plan, clips: plan.clips.map((c) => ({ ...c, speed: Number(e.target.value), speed_to: null })) })}>
-                      {[1, 1.1, 1.25, 1.5, 2].includes(talkSpeed) ? null : <option value={talkSpeed}>{talkSpeed}×</option>}
-                      <option value={1}>Normal</option><option value={1.1}>1.1×</option><option value={1.25}>1.25×</option>
-                      <option value={1.5}>1.5×</option><option value={2}>2×</option>
-                    </select>
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" checked={plan.clean_sound} onChange={(e) => setPlan({ ...plan, clean_sound: e.target.checked })} />
-                    Take out background noise
-                  </label>
-                </>
-              )}
-              <label className="inline">Look
-                <select value={plan.look} onChange={(e) => setPlan({ ...plan, look: e.target.value as Look })}>
-                  {LOOKS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-                </select>
-              </label>
-              <label className="inline">Transitions
-                <select value={plan.transitions === 'auto' ? 'none' : plan.transitions}
-                  onChange={(e) => setPlan({ ...plan, transitions: e.target.value as TransitionStyle })}>
-                  {TRANSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-                </select>
-              </label>
-              {montage && plan.music && (
-                <label className="check">
-                  <input type="checkbox" checked={plan.beat_zooms} onChange={(e) => setPlan({ ...plan, beat_zooms: e.target.checked })} />
-                  Zooms on the beat
-                </label>
-              )}
-              {montage && (
-                <label className="check">
-                  <input type="checkbox" checked={plan.sound_effects} onChange={(e) => setPlan({ ...plan, sound_effects: e.target.checked })} />
-                  Whooshes
-                </label>
-              )}
-              {!montage && plan.show_captions && (
-                <>
-                  <label className="inline">Captions
-                    <select value={plan.caption_size} onChange={(e) => setPlan({ ...plan, caption_size: e.target.value as Plan['caption_size'] })}>
-                      <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
-                    </select>
-                  </label>
-                  <select aria-label="Caption position" value={plan.caption_position} onChange={(e) => setPlan({ ...plan, caption_position: e.target.value as Plan['caption_position'] })}>
-                    <option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option>
-                  </select>
-                  <select aria-label="Caption style" value={plan.caption_style} onChange={(e) => setPlan({ ...plan, caption_style: e.target.value as CaptionStyle })}>
-                    {CAPTION_STYLES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-                  </select>
-                </>
-              )}
-              <span />
-              {changed && <button onClick={() => setPlan(saved.plan)}>Discard changes</button>}
-              <button className="primary" disabled={!changed} onClick={() => act(() => api.savePlan(id, tidy(plan)))}>Update video</button>
+
+          <aside className="inspector">
+            <div className="tabs" role="tablist">
+              {TABS.map(([t, name, icon]) => (
+                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
+                  <Icon name={icon} size={17} /><span>{name}</span>
+                </button>
+              ))}
             </div>
-            <Titles plan={plan} setPlan={setPlan} now={() => (!original && video.current ? video.current.currentTime : 0)} />
-            {montage ? (
-              <>
-                <p className="hint">
-                  These are the shots, in order. Untick one to cut it, use the arrows to move it, ask for a change by its number (“replace shot 3”), or click its picture to
-                  watch that part of your file.{song && ' Every shot lasts a whole number of beats, so cuts stay on the beat after changes, and transitions move with the shots.'}
-                </p>
-                <ol className="shots">
-                  {plan.clips.map((c, i) => (
-                    <li key={c.id} className={c.enabled ? '' : 'cut'}>
-                      <span className="num" aria-hidden>{i + 1}</span>
-                      <input type="checkbox" checked={c.enabled} aria-label={`Keep shot ${i + 1}`} onChange={(e) => setClip(c, e.target.checked)} />
-                      <button className="shot" title="Watch this part of your file" onClick={() => playFrom(c.source, c.start)}>
-                        <img src={`/api/projects/${id}/thumb/${encodeURIComponent(c.source)}?t=${((c.start + c.end) / 2).toFixed(1)}`} alt="" loading="lazy" />
-                      </button>
-                      <div className="about">
-                        <span className="name">{names[c.source] ?? c.source}</span>
-                        <small>
-                          {isPhoto(c) ? `Photo, ${seconds(c).toFixed(1)}s` : `${time(c.start)} to ${time(c.end)}, ${seconds(c).toFixed(1)}s`}
-                          {c.hold > 0 && `, last frame held ${c.hold}s`}
-                        </small>
-                        {!isPhoto(c) && (
-                          <span className="shot-tools">
-                            <select aria-label={`Speed of shot ${i + 1}`} value={speedName(c)} disabled={!!changed || !c.enabled}
-                              title={changed ? 'Update the video first' : 'The shot keeps its length, so the cuts stay on the beat'}
-                              onChange={(e) => speedOf(i, e.target.value)}>
-                              <option value="normal">Normal speed</option>
-                              <option value="slow">Slow motion</option>
-                              <option value="ramp">Speed ramp</option>
-                            </select>
-                            <label className="check">
-                              <input type="checkbox" checked={c.steady} onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, steady: e.target.checked } : x)))} />
-                              Steady
-                            </label>
-                          </span>
-                        )}
-                      </div>
-                      <button aria-label={`Move shot ${i + 1} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-                      <button aria-label={`Move shot ${i + 1} later`} disabled={i === plan.clips.length - 1} onClick={() => move(i, 1)}>↓</button>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            ) : (
-              <>
-                <p className="hint">Untick a part to cut it. Tick a cut part to bring it back. Click a caption to fix its words.</p>
-                <ol>
-                  {plan.clips.map((c, i) => {
-                    const head = several && (i === 0 || plan.clips[i - 1].source !== c.source)
-                    const captions = plan.captions.filter((x) => x.source === c.source && middle(x) >= c.start && middle(x) < c.end)
-                    const what = c.kind === 'silence' ? 'Pause' : c.kind === 'filler' ? 'Filler word' : 'No speech'
-                    return (
-                      <Fragment key={c.id}>
-                      {head && <li className="file-head">{names[c.source] ?? c.source}</li>}
-                      <li className={c.enabled ? '' : 'cut'}>
-                        <input type="checkbox" checked={c.enabled} aria-label={`Keep ${time(c.start)} to ${time(c.end)}`} onChange={(e) => setClip(c, e.target.checked)} />
-                        <button className="time" title="Play this part of the original" onClick={() => playFrom(c.source, c.start)}>{time(c.start)}</button>
-                        <div>
-                          {captions.length === 0 && <em>{what}, {seconds(c).toFixed(1)}s</em>}
-                          {captions.map((x) => (
-                            <input
-                              key={x.id + text(x)} className="caption" defaultValue={text(x)} aria-label="Caption" maxLength={200}
-                              size={Math.max(6, text(x).length)} disabled={!c.enabled}
-                              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                              onBlur={(e) => {
-                                if (!e.target.value.trim()) e.target.value = text(x)
-                                else if (e.target.value.trim() !== text(x)) setCaption(x, reword(x, e.target.value))
-                              }}
-                            />
-                          ))}
+            <div className="panel" role="tabpanel">
+              {tab === 'edit' && (montage ? (
+                <>
+                  <p className="hint">
+                    Untick a shot to cut it, use the arrows to move it, or click its picture to watch that part of your file.
+                    {song && ' Every shot lasts a whole number of beats, so cuts stay on the beat.'}
+                  </p>
+                  <ol className="shots">
+                    {plan.clips.map((c, i) => (
+                      <li key={c.id} id={'part-' + c.id} className={(c.enabled ? '' : 'cut') + (selected === c.id ? ' selected' : '')}>
+                        <input type="checkbox" checked={c.enabled} aria-label={`Keep shot ${i + 1}`} onChange={(e) => setClip(c, e.target.checked)} />
+                        <button className="shot" title="Watch this part of your file" onClick={() => playFrom(c.source, c.start)}>
+                          <img src={thumb(c)} alt="" loading="lazy" />
+                          <span className="shot-num">{i + 1}</span>
+                        </button>
+                        <div className="about">
+                          <span className="name">{names[c.source] ?? c.source}</span>
+                          <small>
+                            {isPhoto(c) ? `Photo · ${seconds(c).toFixed(1)}s` : `${time(c.start)}–${time(c.end)} · ${seconds(c).toFixed(1)}s`}
+                            {c.hold > 0 && ` · freeze ${c.hold}s`}
+                          </small>
+                          {!isPhoto(c) && (
+                            <span className="shot-tools">
+                              <select aria-label={`Speed of shot ${i + 1}`} value={speedName(c)} disabled={!!changed || !c.enabled}
+                                title={changed ? 'Update the video first' : 'The shot keeps its length, so the cuts stay on the beat'}
+                                onChange={(e) => speedOf(i, e.target.value)}>
+                                <option value="normal">Normal speed</option>
+                                <option value="slow">Slow motion</option>
+                                <option value="ramp">Speed ramp</option>
+                              </select>
+                              <label className="check">
+                                <input type="checkbox" checked={c.steady} onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, steady: e.target.checked } : x)))} />
+                                Steady
+                              </label>
+                            </span>
+                          )}
+                        </div>
+                        <div className="arrows">
+                          <button className="icon-btn" aria-label={`Move shot ${i + 1} earlier`} disabled={i === 0} onClick={() => move(i, -1)}><Icon name="up" size={15} /></button>
+                          <button className="icon-btn" aria-label={`Move shot ${i + 1} later`} disabled={i === plan.clips.length - 1} onClick={() => move(i, 1)}><Icon name="down" size={15} /></button>
                         </div>
                       </li>
-                      </Fragment>
-                    )
-                  })}
-                </ol>
-              </>
+                    ))}
+                  </ol>
+                </>
+              ) : (
+                <>
+                  <p className="hint">Untick a part to cut it, tick a cut part to bring it back, click a caption to fix its words.</p>
+                  <ol className="parts-list">
+                    {plan.clips.map((c, i) => {
+                      const head = several && (i === 0 || plan.clips[i - 1].source !== c.source)
+                      const captions = plan.captions.filter((x) => x.source === c.source && middle(x) >= c.start && middle(x) < c.end)
+                      const what = c.kind === 'silence' ? 'Pause' : c.kind === 'filler' ? 'Filler word' : 'No speech'
+                      return (
+                        <Fragment key={c.id}>
+                          {head && <li className="file-head">{names[c.source] ?? c.source}</li>}
+                          <li id={'part-' + c.id} className={(c.enabled ? '' : 'cut') + (selected === c.id ? ' selected' : '') + (captions.length ? '' : ' quiet-part')}>
+                            <input type="checkbox" checked={c.enabled} aria-label={`Keep ${time(c.start)} to ${time(c.end)}`} onChange={(e) => setClip(c, e.target.checked)} />
+                            <button className="time" title="Play this part of the original" onClick={() => playFrom(c.source, c.start)}>{time(c.start)}</button>
+                            <div>
+                              {captions.length === 0 && <em>{what}, {seconds(c).toFixed(1)}s</em>}
+                              {captions.map((x) => (
+                                <input
+                                  key={x.id + text(x)} className="caption" defaultValue={text(x)} aria-label="Caption" maxLength={200}
+                                  size={Math.max(6, text(x).length)} disabled={!c.enabled}
+                                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                                  onBlur={(e) => {
+                                    if (!e.target.value.trim()) e.target.value = text(x)
+                                    else if (e.target.value.trim() !== text(x)) setCaption(x, reword(x, e.target.value))
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </li>
+                        </Fragment>
+                      )
+                    })}
+                  </ol>
+                </>
+              ))}
+
+              {tab === 'picture' && (
+                <>
+                  <Group title="Colour look" icon="palette">
+                    <div className="looks" role="radiogroup" aria-label="Colour look">
+                      {LOOKS.map(([v, name]) => (
+                        <button key={v} role="radio" aria-checked={plan.look === v} className="look" onClick={() => setPlan({ ...plan, look: v })}>
+                          {cover && <img src={thumb(cover)} alt="" style={{ filter: LOOK_CSS[v] }} loading="lazy" />}
+                          <span>{name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </Group>
+                  <Group title="Transitions" icon="layers">
+                    <select aria-label="Transitions" value={plan.transitions === 'auto' ? 'none' : plan.transitions}
+                      onChange={(e) => setPlan({ ...plan, transitions: e.target.value as TransitionStyle })}>
+                      {TRANSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+                    </select>
+                    {montage && plan.music && (
+                      <Switch label="Zooms on the beat" hint="A quick punch in on strong beats" checked={plan.beat_zooms}
+                        onChange={(v) => setPlan({ ...plan, beat_zooms: v })} />
+                    )}
+                  </Group>
+                  {!montage && (
+                    <Group title="Speed" icon="gauge">
+                      <Segmented label="Speed" value={talkSpeed}
+                        options={[...([1, 1.1, 1.25, 1.5, 2].includes(talkSpeed) ? [] : [[talkSpeed, `${talkSpeed}×`] as [number, string]]),
+                          [1, 'Normal'], [1.1, '1.1×'], [1.25, '1.25×'], [1.5, '1.5×'], [2, '2×']]}
+                        onChange={(v) => setPlan({ ...plan, clips: plan.clips.map((c) => ({ ...c, speed: v, speed_to: null })) })} />
+                      <small className="hint">The voice keeps its pitch.</small>
+                    </Group>
+                  )}
+                  {montage && <p className="hint">Slow motion, speed ramps and steadying are set per shot, under Shots.</p>}
+                </>
+              )}
+
+              {tab === 'sound' && (
+                <Group title="Sound" icon="music">
+                  {song ? (
+                    <Switch label={<>Music <span className="muted">{names[song.source]}</span></>}
+                      hint={montage ? 'Cut to the beat' : 'Quietly under the voice, dipping when someone speaks'}
+                      checked={!!plan.music} onChange={music} />
+                  ) : <p className="hint">This video was made without a song. Make a new one with a song to have music.</p>}
+                  {montage
+                    ? <Switch label="Whooshes" hint="On moving transitions and speed ramps, thumps on beat zooms" checked={plan.sound_effects}
+                        onChange={(v) => setPlan({ ...plan, sound_effects: v })} />
+                    : <Switch label="Take out background noise" hint="Hiss, hum, fans and traffic" checked={plan.clean_sound}
+                        onChange={(v) => setPlan({ ...plan, clean_sound: v })} />}
+                  <small className="hint">Ask “music quieter” or “make the voices louder” below the video for volume.</small>
+                </Group>
+              )}
+
+              {tab === 'text' && (
+                <>
+                  {!montage && (
+                    <Group title="Captions" icon="text">
+                      <Switch label="Show captions" checked={plan.show_captions} onChange={(v) => setPlan({ ...plan, show_captions: v })} />
+                      {plan.show_captions && (
+                        <>
+                          <div className="style-cards" role="radiogroup" aria-label="Caption style">
+                            {CAPTION_STYLES.map(([v, name]) => (
+                              <button key={v} role="radio" aria-checked={plan.caption_style === v} className={'style-card s-' + v}
+                                onClick={() => setPlan({ ...plan, caption_style: v as CaptionStyle })}>
+                                <span className="sample">{v === 'line' ? <>the <b>whole</b> line</> : v === 'pop' ? <>THIS IS <b>HOW</b></> : <b>HOW</b>}</span>
+                                <small>{name}</small>
+                              </button>
+                            ))}
+                          </div>
+                          <span className="field-label">Size</span>
+                          <Segmented label="Caption size" value={plan.caption_size} options={[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]}
+                            onChange={(v) => setPlan({ ...plan, caption_size: v })} />
+                          <span className="field-label">Position</span>
+                          <Segmented label="Caption position" value={plan.caption_position} options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]}
+                            onChange={(v) => setPlan({ ...plan, caption_position: v })} />
+                        </>
+                      )}
+                    </Group>
+                  )}
+                  <Titles plan={plan} setPlan={setPlan} now={() => (!original && video.current ? video.current.currentTime : 0)} />
+                </>
+              )}
+
+              {tab === 'share' && (
+                <>
+                  {status === 'ready' && (
+                    <Group title="Download" icon="download">
+                      <a className="button primary wide" href={`/api/projects/${id}/result.video?download=true`}><Icon name="download" size={16} /> Download the video</a>
+                    </Group>
+                  )}
+                  {status === 'ready' && <Exports project={project} act={act} editable />}
+                  {saved.history.length > 1 && (
+                    <Group title="Versions" icon="history">
+                      <ol className="versions">
+                        {[...saved.history].reverse().map((h) => (
+                          <li key={h.number} className={h.number === saved.number ? 'now' : ''}>
+                            <span className="v-num">{h.number}</span>
+                            <span className="v-label">{h.label ?? 'Version ' + h.number}</span>
+                            {h.number === saved.number ? <span className="badge ready">Now</span> : (
+                              <button className="small" disabled={!!changed}
+                                onClick={() => act(async () => { const old = await api.plan(id, h.number); await api.savePlan(id, old.plan, h.number) })}>
+                                Go back
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </Group>
+                  )}
+                </>
+              )}
+            </div>
+            {changed && (
+              <div className="save-bar" role="status">
+                <span>Unsaved changes</span>
+                <button onClick={() => setPlan(saved.plan)}>Discard</button>
+                <button className="primary" onClick={() => act(() => api.savePlan(id, tidy(plan)))}>Update video</button>
+              </div>
             )}
-          </section>
+          </aside>
         </div>
       )}
-    </>
+    </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, size, type Project, type Settings as Info } from './api'
+import { Group, Icon } from './ui'
 
 const KEEP: Record<number, string> = { 0: 'Until I delete them', 7: '7 days', 30: '30 days', 90: '90 days' }
 
@@ -29,25 +30,27 @@ export function Settings({ projects, refresh, open }: Props) {
       act(() => api.removeAll())
   }
 
+  const biggest = Math.max(1, ...Object.values(info?.projects ?? {}))
   return (
     <div className="settings">
-      <h2>Storage and privacy</h2>
-      <p className="lead">
-        Everything stays on this computer: no video is ever uploaded. The editor keeps its own copies of your files so
-        it can change a video later. Here you choose how long they stay.
-      </p>
+      <header className="page-head">
+        <h2>Storage and privacy</h2>
+        <p className="lead">
+          Everything stays on this computer: no video is ever uploaded. The editor keeps its own copies of your files so
+          it can change a video later. Here you choose how long they stay.
+        </p>
+      </header>
       {error && <p className="error" role="alert">{error}</p>}
       {info && (
         <>
-          <label>Keep projects
+          <Group title="Keep projects" icon="history">
             <select value={info.keep_days} onChange={(e) => act(() => api.saveSettings(Number(e.target.value)))}>
               {info.choices.map((d) => <option key={d} value={d}>{KEEP[d] ?? `${d} days`}</option>)}
             </select>
-            <small>Older projects are deleted, with their finished videos, when the editor starts and every hour after.
+            <small className="hint">Older projects are deleted, with their finished videos, when the editor starts and every hour after.
               Download what you want to keep.</small>
-          </label>
-          <section>
-            <h3>Space used: {size(info.total)}</h3>
+          </Group>
+          <Group title={`Space used: ${size(info.total)}`} icon="layers">
             <small className="path">In {info.folder}</small>
             {projects.length > 0 && (
               <ul className="space">
@@ -56,13 +59,18 @@ export function Settings({ projects, refresh, open }: Props) {
                     <button className="link" onClick={() => open(p.id)}>{p.name}</button>
                     <span>{p.originals_deleted ? 'finished video only' : ''}</span>
                     <span>{size(info.projects[p.id] ?? 0)}</span>
+                    <span className="meter" aria-hidden><span style={{ width: `${((info.projects[p.id] ?? 0) / biggest) * 100}%` }} /></span>
                   </li>
                 ))}
               </ul>
             )}
-            <small>To free space but keep a finished video, open it and press “Delete originals”.</small>
-          </section>
-          {projects.length > 0 && <button className="danger" onClick={removeAll}>Delete all projects</button>}
+            <small className="hint">To free space but keep a finished video, open it and choose “Delete originals” from its menu.</small>
+          </Group>
+          {projects.length > 0 && (
+            <Group title="Danger zone" icon="trash">
+              <button className="danger" onClick={removeAll}><Icon name="trash" size={16} /> Delete all projects</button>
+            </Group>
+          )}
         </>
       )}
     </div>

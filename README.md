@@ -185,6 +185,12 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - The first montage with music after starting the editor takes about 15 seconds longer while the beat finder warms up.
 - Montages use the order you give the files. Phone files are named by time, so the page sorts them by name to start with.
 
+## Website
+
+`site/` is Cineva's public web page: plain HTML and CSS, no build step. It is put online with Vercel: import this
+repository, set **Root Directory** to `site` and **Framework Preset** to **Other**. Every push to `main` updates it. The
+page only describes Cineva and links to the download; the editor itself still runs on your own computer.
+
 ## For developers
 
 - Tests: `"%USERPROFILE%\ai-video-editor\venv\Scripts\python" -m pytest backend/tests` in Command Prompt
