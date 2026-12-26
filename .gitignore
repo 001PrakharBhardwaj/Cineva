@@ -8,6 +8,7 @@ __pycache__/
 # Web page build
 node_modules/
 dist/
+dist-demo/
 
 # Videos, models and the database live outside this folder (see README), but never commit them by accident
 data/
@@ -38,6 +39,7 @@ data/
 !frontend/public/*.png
 !site/assets/*.png
 !site/assets/*.webp
+!site/demo/*.png
 # What the editor writes next to your files: projects, kept analysis, thumbnails, test runs and scores
 projects/
 evaluation/

@@ -55,6 +55,13 @@ h1 { font-size: clamp(40px, 7vw, 76px); line-height: 1.04; letter-spacing: -.035
   box-shadow: 0 40px 120px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .03), 0 0 90px rgba(84, 104, 255, .18);
   transform: perspective(1800px) rotateX(5deg); transform-origin: 50% 0; }
 .product img { width: 100%; height: auto; }
+.product { display: block; position: relative; transition: box-shadow .25s, transform .25s; }
+.product:hover { box-shadow: 0 40px 120px rgba(0, 0, 0, .6), 0 0 0 1px rgba(47, 200, 242, .5), 0 0 110px rgba(84, 104, 255, .3); }
+.explore { position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 1; padding: 12px 22px; border-radius: 999px; font-weight: 600;
+  color: #fff; background: rgba(11, 12, 16, .75); backdrop-filter: blur(8px); border: 1px solid rgba(47, 200, 242, .5); opacity: 0; transition: opacity .2s; }
+.product:hover .explore, .product:focus-visible .explore { opacity: 1; }
+.demo-btn { border-color: rgba(47, 200, 242, .5); }
+.demo-btn:hover { border-color: var(--cyan); }
 
 /* two ways */
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 70px 0 0; }

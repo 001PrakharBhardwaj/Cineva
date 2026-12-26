@@ -1,3 +1,5 @@
+import { demoApi, demoArt } from './demo'
+
 export type Options = {
   mode: 'talking' | 'montage'
   aspect: '9:16' | '16:9' | '1:1' | 'original'
@@ -112,7 +114,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return r.status === 204 ? (undefined as T) : r.json()
 }
 
-export const api = {
+const real = {
   system: () => call<System>('/system'),
   projects: () => call<Project[]>('/projects'),
   presets: () => call<PresetInfo[]>('/presets'),
@@ -154,4 +156,20 @@ export const api = {
     call<Project>(`/projects/${id}/plan${backTo ? `?back_to=${backTo}` : ''}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plan),
     }),
+}
+
+/** True in the website demo, which shows the screens with sample projects and makes nothing. */
+export const DEMO = import.meta.env.VITE_DEMO === '1'
+export const api: typeof real = DEMO ? (demoApi as unknown as typeof real) : real
+
+/** Where pictures, videos and downloads come from. */
+export const media = {
+  thumb: (id: string, file: string, t: number) =>
+    DEMO ? demoArt(file, t) : `/api/projects/${id}/thumb/${encodeURIComponent(file)}?t=${t.toFixed(1)}`,
+  result: (id: string, v: number | null) => `/api/projects/${id}/result.video?v=${v}`,
+  original: (id: string, file: string, several: boolean) =>
+    several ? `/api/projects/${id}/files/${encodeURIComponent(file)}` : `/api/projects/${id}/source.video`,
+  // In the demo, "download" leads to installing Cineva, which is how anyone gets a real video.
+  download: (id: string) => (DEMO ? '../index.html#install' : `/api/projects/${id}/result.video?download=true`),
+  exported: (id: string, file: string) => (DEMO ? '../index.html#install' : `/api/projects/${id}/exports/${file}`),
 }

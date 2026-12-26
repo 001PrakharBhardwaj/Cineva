@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
-  api, CAPTION_STYLES, LETTERING, LOOKS, TRANSITIONS, seconds, size, type Caption, type CaptionStyle, type Clip, type ExportFile,
+  api, CAPTION_STYLES, DEMO, media, LETTERING, LOOKS, TRANSITIONS, seconds, size, type Caption, type CaptionStyle, type Clip, type ExportFile,
   type Look, type Plan, type Project, type Quality, type SavedPlan, type Shape, type Title, type TitleStyle, type TransitionStyle,
 } from './api'
 import { clock, Group, Icon, Segmented, Switch } from './ui'
@@ -70,7 +70,7 @@ function Exports({ project, act, editable }: { project: Project; act: (w: () => 
         <ul className="files">
           {files.map((f) => (
             <li key={f.file}>
-              <a href={`/api/projects/${id}/exports/${f.file}`}><Icon name="download" size={15} /> {shapeName(f.shape)}, {qualityName(f.quality)}</a>
+              <a href={media.exported(id, f.file)}><Icon name="download" size={15} /> {shapeName(f.shape)}, {qualityName(f.quality)}</a>
               <small>{size(f.bytes)}</small>
             </li>
           ))}
@@ -202,6 +202,83 @@ function Timeline({ parts, now, selected, pick, thumb, montage, names, captions 
   )
 }
 
+const TITLE_FONT = { bold: '"Arial Black", sans-serif', elegant: 'Georgia, serif', minimal: '"Segoe UI Light", "Segoe UI", sans-serif' }
+
+/** The website demo's player. It has no footage: a plain screen stands in for the video, and the captions and titles
+ *  show on it in time as the playhead moves, so the controls can be tried. */
+function DemoPlayer({ plan, parts, now, setNow, original, name, label }: {
+  plan: Plan; parts: Span[]; now: number; setNow: Dispatch<SetStateAction<number>>; original: Original | null; name: string
+  label: (c: Clip) => string
+}) {
+  const [playing, setPlaying] = useState(false)
+  const total = parts.length ? parts[parts.length - 1].end : 0
+  useEffect(() => {
+    if (!playing) return
+    const timer = setInterval(() => setNow((t) => {
+      if (t + 0.1 >= total) { setPlaying(false); return 0 }
+      return t + 0.1
+    }), 100)
+    return () => clearInterval(timer)
+  }, [playing, total, setNow])
+  if (original)
+    return (
+      <div className="demo-player">
+        <div className="demo-frame wide"><div className="demo-screen"><Icon name="film" size={34} /><span>Your original file plays here</span></div></div>
+        <p className="demo-tag">Your file: {name}</p>
+      </div>
+    )
+  const span = parts.find((s) => s.start <= now && now < s.end) ?? parts[parts.length - 1]
+  const c = span?.clip
+  const into = span ? now - span.start : 0
+  const at = c ? Math.min(c.end, c.start + into * c.speed) : 0
+  // The caption being spoken, shown in the plan's style.
+  let caption: React.ReactNode = null
+  const cap = c && plan.show_captions && plan.captions.find((x) => x.source === c.source && x.words[0].start - 0.05 <= at && at <= x.words[x.words.length - 1].end + 0.3)
+  if (cap) {
+    const i = Math.max(0, cap.words.reduce((last, w, k) => (w.start <= at ? k : last), 0))
+    const words = cap.words.map((w) => w.text)
+    const from = plan.caption_style === 'pop' ? Math.floor(i / 3) * 3 : plan.caption_style === 'word' ? i : 0
+    const shown = plan.caption_style === 'line' ? words : words.slice(from, plan.caption_style === 'pop' ? from + 3 : i + 1)
+    caption = (
+      <p className={`demo-cap ${plan.caption_style} ${plan.caption_position} ${plan.caption_size}`}>
+        {shown.map((w, k) => <span key={k} className={from + k === i ? 'lit' : ''}>{plan.caption_style === 'line' ? w : w.toUpperCase()} </span>)}
+      </p>
+    )
+  }
+  const starts = Object.fromEntries(parts.map((s) => [s.id, s.start]))
+  const titles = plan.titles.filter((t) => {
+    const s = t.kind === 'opening' ? 0 : t.kind === 'ending' ? total - t.seconds : t.clip && t.clip in starts ? starts[t.clip] + t.offset : null
+    return s != null && s <= now && now < s + t.seconds
+  })
+  return (
+    <div className="demo-player">
+      <div className="demo-frame" style={{ aspectRatio: `${plan.width} / ${plan.height}` }}>
+        <div className={'demo-screen' + (titles.length ? ' behind' : '')}>
+          <Icon name="play" size={34} />
+          <span>Your video plays here</span>
+          {c && <small>{label(c)}</small>}
+        </div>
+        {titles.map((t) => (
+          <div key={t.id} className={`demo-title ${t.position} ${t.kind}`} style={{ fontFamily: TITLE_FONT[plan.title_style], fontStyle: plan.title_style === 'elegant' ? 'italic' : undefined }}>
+            <strong>{t.text}</strong>{t.sub && <small>{t.sub}</small>}
+          </div>
+        ))}
+        {caption}
+        {c && c.speed !== 1 && <span className="demo-speed">{c.speed_to ? 'Speed ramp' : c.speed < 1 ? 'Slow motion' : `${c.speed}×`}</span>}
+      </div>
+      <div className="demo-controls">
+        <button className="icon-btn" aria-label={playing ? 'Pause' : 'Play'} onClick={() => setPlaying(!playing)}>
+          {playing ? <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+            : <Icon name="play" />}
+        </button>
+        <span className="durations">{clock(now)} / {clock(total)}</span>
+        <input type="range" min={0} max={total} step={0.05} value={now} aria-label="Position" onChange={(e) => setNow(Number(e.target.value))} />
+        <span className="demo-tag">Demo preview: in Cineva your video plays here</span>
+      </div>
+    </div>
+  )
+}
+
 /** Titles left empty are dropped rather than refused. */
 const tidy = (p: Plan): Plan => ({ ...p, titles: p.titles.filter((t) => t.text.trim()).map((t) => ({ ...t, text: t.text.trim() })) })
 
@@ -260,7 +337,8 @@ export function Editor({ project, refresh, close }: Props) {
   }
 
   function playFrom(file: string, t: number) {
-    if (original?.file === file && video.current) {
+    if (DEMO) setOriginal({ file, t })
+    else if (original?.file === file && video.current) {
       video.current.currentTime = t
       video.current.play()
     } else setOriginal({ file, t })
@@ -292,7 +370,7 @@ export function Editor({ project, refresh, close }: Props) {
       </div>
       <span className="grow" />
       {status === 'ready' && (
-        <a className="button primary" href={`/api/projects/${id}/result.video?download=true`}><Icon name="download" size={16} /> Download</a>
+        <a className="button primary" href={media.download(id)}><Icon name="download" size={16} /> Download</a>
       )}
       {status !== 'working' && (
         <div className="menu-wrap">
@@ -313,7 +391,7 @@ export function Editor({ project, refresh, close }: Props) {
     return (
       <div className="studio">
         {header}
-        <div className="working" role="status">
+        <div className="making" role="status">
           <span className="spinner" aria-hidden />
           <strong>{project.stage}</strong>
           <div className="bar-track"><span style={{ width: `${project.progress * 100}%` }} /></div>
@@ -334,7 +412,8 @@ export function Editor({ project, refresh, close }: Props) {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="studio-body single">
           <section className="stage">
-            <div className="viewer"><video controls key={`v${rendered}`} src={`/api/projects/${id}/result.video?v=${rendered}`} /></div>
+            <div className="viewer">{DEMO ? <img className="still" src={media.thumb(id, project.source, 1)} alt="" />
+              : <video controls key={`v${rendered}`} src={media.result(id, rendered)} />}</div>
             <p className="note">Your original files were deleted from the editor, so this video can't be changed any more.
               The finished video and its exports are kept until you delete the project.</p>
             <Exports project={project} act={act} editable={false} />
@@ -354,10 +433,9 @@ export function Editor({ project, refresh, close }: Props) {
   const setCaption = (c: Caption, next: Caption) =>
     setPlan({ ...plan!, captions: plan!.captions.map((x) => (x.id === c.id ? next : x)) })
   const kept = plan?.clips.filter((c) => c.enabled).reduce((n, c) => n + seconds(c), 0) ?? 0
-  const sourceUrl = (file: string) =>
-    several ? `/api/projects/${id}/files/${encodeURIComponent(file)}` : `/api/projects/${id}/source.video`
+  const sourceUrl = (file: string) => media.original(id, file, several)
   const isPhoto = (c: Clip) => project.files?.find((f) => f.file === c.source)?.kind === 'photo'
-  const thumb = (c: Clip) => `/api/projects/${id}/thumb/${encodeURIComponent(c.source)}?t=${((c.start + c.end) / 2).toFixed(1)}`
+  const thumb = (c: Clip) => media.thumb(id, c.source, (c.start + c.end) / 2)
 
   function music(on: boolean) {
     if (!montage) return setPlan({ ...plan!, music: on ? song! : null })  // the voice stays as it is
@@ -382,7 +460,8 @@ export function Editor({ project, refresh, close }: Props) {
     setTab('edit')
     if (original) setOriginal(null)
     setTimeout(() => {
-      if (video.current) video.current.currentTime = s.start + 0.02
+      if (DEMO) setNow(s.start + 0.02)
+      else if (video.current) video.current.currentTime = s.start + 0.02
     })
   }
 
@@ -413,12 +492,16 @@ export function Editor({ project, refresh, close }: Props) {
                   <strong>{time(kept)}</strong>
                 </span>
               </div>
-              {original && several && /\.jpg$/.test(original.file) ? (
+              {DEMO ? (
+                <DemoPlayer plan={plan} parts={parts} now={now} setNow={setNow} original={original}
+                  name={original ? names[original.file] ?? original.file : ''}
+                  label={(c) => montage ? `Shot ${parts.findIndex((x) => x.clip === c) + 1} · ${names[c.source] ?? c.source}` : time(c.start)} />
+              ) : original && several && /\.jpg$/.test(original.file) ? (
                 <img className="still" src={sourceUrl(original.file)} alt={names[original.file]} />
               ) : (
                 <video
                   ref={video} controls key={original ? 'o' + original.file : `v${rendered}`}
-                  src={original ? sourceUrl(original.file) : `/api/projects/${id}/result.video?v=${rendered}`}
+                  src={original ? sourceUrl(original.file) : media.result(id, rendered)}
                   onTimeUpdate={(e) => !original && setNow(e.currentTarget.currentTime)}
                   onLoadedMetadata={(e) => {
                     if (original?.t) {
@@ -652,7 +735,7 @@ export function Editor({ project, refresh, close }: Props) {
                       )}
                     </Group>
                   )}
-                  <Titles plan={plan} setPlan={setPlan} now={() => (!original && video.current ? video.current.currentTime : 0)} />
+                  <Titles plan={plan} setPlan={setPlan} now={() => (DEMO ? now : !original && video.current ? video.current.currentTime : 0)} />
                 </>
               )}
 
@@ -660,7 +743,7 @@ export function Editor({ project, refresh, close }: Props) {
                 <>
                   {status === 'ready' && (
                     <Group title="Download" icon="download">
-                      <a className="button primary wide" href={`/api/projects/${id}/result.video?download=true`}><Icon name="download" size={16} /> Download the video</a>
+                      <a className="button primary wide" href={media.download(id)}><Icon name="download" size={16} /> Download the video</a>
                     </Group>
                   )}
                   {status === 'ready' && <Exports project={project} act={act} editable />}

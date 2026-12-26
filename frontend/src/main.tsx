@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, type Options, type Project, type System } from './api'
+import { api, DEMO, media, type Options, type Project, type System } from './api'
 import { Editor } from './Editor'
 import { NewVideo } from './NewVideo'
 import { Settings } from './Settings'
 import { Icon } from './ui'
 import './style.css'
 
+const LOGO = import.meta.env.BASE_URL + 'cineva-logo.png'
+const MARK = import.meta.env.BASE_URL + 'cineva-mark.png'
+
 const STATUS = (p: Project) => ({ working: `${Math.round(p.progress * 100)}%`, ready: 'Ready', failed: 'Failed' })[p.status]
-const thumbOf = (p: Project) => `/api/projects/${p.id}/thumb/${encodeURIComponent(p.source)}?t=1`
+const thumbOf = (p: Project) => media.thumb(p.id, p.source, 1)
 const kindOf = (p: Project) => (p.options?.mode ?? (p.files ? 'montage' : 'talking')) === 'montage' ? 'Montage' : 'Talking video'
 
 /** A small picture of a project, or a plain tile when its files are gone. */
@@ -96,6 +99,7 @@ function App() {
   const start = (m: Options['mode']) => { setMode(m); setOpen('new') }
 
   async function closeEditor() {
+    if (DEMO) { location.href = '../index.html'; return }
     const note = busy ? ' A video is still being made: closing stops it.' : ''
     if (!confirm('Close the editor?' + note + ' To use it again, run start.bat.')) return
     try {
@@ -109,7 +113,7 @@ function App() {
   if (closed)
     return (
       <div className="closed">
-        <img className="logo-full big" src="/cineva-logo.png" alt="Cineva" />
+        <img className="logo-full big" src={LOGO} alt="Cineva" />
         <h1>Cineva is closed</h1>
         <p>You can close this tab. To use the editor again, run start.bat.</p>
       </div>
@@ -122,8 +126,8 @@ function App() {
     <div className="app">
       <nav aria-label="Your videos">
         <button className="brand" onClick={() => setOpen(undefined)} title="Cineva home">
-          <img className="logo-full" src="/cineva-logo.png" alt="Cineva" />
-          <img className="logo-mark" src="/cineva-mark.png" alt="Cineva" />
+          <img className="logo-full" src={LOGO} alt="Cineva" />
+          <img className="logo-mark" src={MARK} alt="Cineva" />
         </button>
         <button className="primary new-btn" onClick={() => setOpen('new')} title="New video"><Icon name="plus" /> <span className="label">New video</span></button>
         <button className="nav-item" aria-current={screen === 'home'} onClick={() => setOpen(undefined)} title="Home">
@@ -153,10 +157,20 @@ function App() {
           <button className="nav-item" aria-current={open === 'settings'} onClick={() => setOpen('settings')} title="Storage and privacy">
             <Icon name="shield" /> <span className="label">Storage and privacy</span>
           </button>
-          <button className="nav-item" onClick={closeEditor} title="Close the editor"><Icon name="power" /> <span className="label">Close the editor</span></button>
+          <button className="nav-item" onClick={closeEditor} title={DEMO ? 'Back to the website' : 'Close the editor'}>
+            <Icon name={DEMO ? 'left' : 'power'} /> <span className="label">{DEMO ? 'Back to the website' : 'Close the editor'}</span>
+          </button>
         </div>
       </nav>
       <main className={"screen-" + screen}>
+        {DEMO && (
+          <div className="demo-banner" role="note">
+            <Icon name="sparkles" size={16} />
+            <span><strong>You're exploring a demo of Cineva.</strong> Click around freely: nothing you pick is uploaded, and no video is
+              really made. Install Cineva to edit your own videos.</span>
+            <a className="button primary small" href="../index.html#install"><Icon name="download" size={14} /> Get Cineva</a>
+          </div>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         {system && !system.speech_ready && (
           <p className="error" role="alert">The speech model is missing. Close the editor and run setup.bat.</p>
