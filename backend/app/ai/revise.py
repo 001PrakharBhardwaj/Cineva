@@ -228,6 +228,10 @@ def read_settings(c: str, rev: Revision) -> bool:
                 or rev.settings.texts or rev.settings.unsupported):
             rev.unread.append(c)
         return True
+    bars = plain_request(c)
+    if bars.letterbox is not None or bars.energy_cuts is not None:
+        take(bars)
+        return True
     if said(c, r"\blyric"):
         r = plain_request(c)
         if r.lyrics is None:
@@ -1148,6 +1152,13 @@ class Editing:
         if self.montage and s.open_with_best:
             self.open_with_best()
         self.speeds(s)
+        if s.letterbox is not None:
+            if s.letterbox == p.letterbox:
+                self.not_done.append("it already has widescreen bars" if s.letterbox else "it has no widescreen bars")
+            else:
+                p.letterbox = s.letterbox
+                self.option_changes["letterbox"] = s.letterbox
+                self.done.append("added widescreen bars" if s.letterbox else "took the widescreen bars off")
         if s.lyrics is not None or s.lyric_style or s.lyric_color or s.lyric_position or s.lyric_reveal:
             self.lyric_settings(s)
         self.finish_sound(s)
@@ -1499,6 +1510,13 @@ class Editing:
             self.not_done.append(f"it is already a {presets.PRESETS[s.preset]['title'].lower()} video")
         if s.pace and s.pace != o.pace:
             update |= {"pace": s.pace, "shot_seconds": None}
+        if self.montage and s.energy_cuts is not None:
+            from .montage import wants_energy
+            if s.energy_cuts != wants_energy(o):
+                update["energy_cuts"] = s.energy_cuts
+            else:
+                self.not_done.append("the cuts already follow the song's energy" if s.energy_cuts
+                                     else "the cuts are already even, on the beat")
         elif s.pace and o.shot_seconds and self.montage:
             update |= {"shot_seconds": None}
         if self.montage:
@@ -1524,6 +1542,8 @@ class Editing:
             bits.append(f"the {presets.PRESETS[update['preset']]['title'].lower()} style")
         if "pace" in update:
             bits.append(f"a {update['pace']} pace")
+        if "energy_cuts" in update:
+            bits.append("cuts that follow the song's energy" if update["energy_cuts"] else "even cuts on the beat")
         if "length" in update:
             bits.append(f"about {sum(c.seconds() for c in fresh.clips if c.enabled):.0f} seconds")
         self.done.append("re-made the edit with " + " and ".join(bits) +
@@ -1555,6 +1575,7 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     """Settings chosen on the old plan that a fresh plan should keep."""
     new.look, new.grade = old.look, old.grade
     new.transitions, new.beat_zooms, new.shake = old.transitions, old.beat_zooms, old.shake
+    new.letterbox = old.letterbox
     if old.lyrics:  # lines the user corrected stay corrected
         new.lyrics = old.lyrics
     new.show_lyrics = old.show_lyrics and bool(new.lyrics)

@@ -141,6 +141,11 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   stacked a word to a row or led by one big script word, white and pink in turn. A new shot comes with every line.
   Lyrics can be restyled, moved, recoloured and corrected in the editor's Text tab or by asking ("pink lyrics on
   the left", "no lyrics"). There is also a Neon night look
+- [x] 7.7 Cinematic edits: a "Cinematic" kind of montage, cut like a music video. The song's loudness and hits are
+  measured beat by beat: shots last about two seconds where it is calm and get quicker as it builds, its hardest hits
+  break into bursts of very quick shots (a few frames each, from different clips), and the picture goes black for a
+  moment just before the drop, which comes in on a new shot. Widescreen bars (a 2.39:1 strip, for any video) and a
+  Teal night look. Ask for "a cinematic edit", "a music video", "black bars" or "quick bursts"
 
 ## Known limits
 
@@ -153,6 +158,8 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
   so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
 - Montages have no captions, and speech in the clips is not transcribed.
+- Cinematic bursts pick the sharpest, most-moving moments of other clips, not close-ups by what they show (that needs
+  a vision model). A song that stays equally loud has no drop, so it gets no black pause.
 - Lyrics heard from a song are less reliable than speech: the speech model hears singing over music only roughly, and
   writes Hindi in Devanagari. Pasting the lyrics gives exact words in your own spelling; the model then only times them.
   Lines can be corrected in the editor. The flowing capital uses French Script MT where Office installed it, else Gabriola.

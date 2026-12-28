@@ -82,6 +82,12 @@ def probe_music(path: Path) -> Media:
 
 def beats(path: Path, work: Path) -> list[float]:
     """Times of the beats in a song, in seconds."""
+    return song_beats(path, work)[0]
+
+
+def song_beats(path: Path, work: Path) -> tuple[list[float], list[float], list[float]]:
+    """The beats of a song, and for each beat how loud the song is from it to the next (0 to 1 across the song) and
+    how hard it hits (the strongest drum or note onset in it, 0 to 1): what a cinematic edit cuts by."""
     import librosa
     rate = 22050
     raw = work / "music.pcm"
@@ -89,9 +95,21 @@ def beats(path: Path, work: Path) -> list[float]:
     y = np.fromfile(raw, np.int16).astype(np.float32) / 32768
     raw.unlink()
     if len(y) < rate or np.abs(y).max() < 1e-3:
-        return []
-    _, found = librosa.beat.beat_track(y=y, sr=rate, units="time", trim=False)
-    return [round(float(t), 3) for t in found]
+        return [], [], []
+    hop = 512
+    onset = librosa.onset.onset_strength(y=y, sr=rate, hop_length=hop)
+    _, found = librosa.beat.beat_track(onset_envelope=onset, sr=rate, hop_length=hop, units="time", trim=False)
+    times = [round(float(t), 3) for t in found]
+    if not times:
+        return [], [], []
+    rms = librosa.feature.rms(y=y, hop_length=hop)[0]
+    level = 20 * np.log10(rms + 1e-6)
+    frame = lambda t: min(len(level) - 1, int(t * rate / hop))
+    edges = [frame(t) for t in times] + [len(level)]
+    loud = np.array([float(np.mean(level[a:max(a + 1, b)])) for a, b in zip(edges, edges[1:])])
+    hits = np.array([float(np.max(onset[a:max(a + 1, b)])) for a, b in zip(edges, edges[1:])])
+    scale = lambda v: np.clip((v - np.percentile(v, 5)) / max(1e-6, np.percentile(v, 95) - np.percentile(v, 5)), 0, 1)
+    return times, [round(float(x), 3) for x in scale(loud)], [round(float(x), 3) for x in scale(hits)]
 
 
 def read_image(path: Path) -> np.ndarray:

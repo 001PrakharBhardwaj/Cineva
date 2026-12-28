@@ -29,7 +29,8 @@ TASTES: dict[str, Taste] = {
     "promo": Taste(sharp=0.65, shake=1.1),  # clean, sharp product shots
     "highlights": Taste(face=0.1, shake_from=28, shake=0.5, action=0.3),  # the moments where things happen
     "viral": Taste(face=0.25, shake_from=24, shake=0.6, action=0.25),  # people and movement: what stops a scroll
-    "lyric": Taste(face=0.3, shake_from=26, shake=0.4),  # people, and the hand-held feel is part of the look
+    "lyric": Taste(face=0.3, shake_from=26, shake=0.4),
+    "cinematic": Taste(face=0.15, sharp=0.6, shake=0.9, action=0.2),  # clean, sharp shots with something moving  # people, and the hand-held feel is part of the look
 }
 END_STRONG = {"promo", "highlights", "viral"}  # the second best shot closes the video
 
@@ -88,10 +89,22 @@ PRESETS: dict[str, dict] = {
                     "open_with_best": False, "keep_sound": False, "length": 20, "slow_motion": False,
                     "speed_ramps": False, "steady": False, "sound_effects": False, "lyrics": True},
     },
+    "cinematic": {
+        "title": "Cinematic", "blurb": "Cut like a music video: widescreen bars, a cold night look, long shots where the "
+                                      "song is calm, bursts of very quick shots on its hardest hits, and a moment of "
+                                      "black just before the drop.",
+        "lettering": "elegant", "hints": {"title": "Midnight run"},
+        "montage": {"pace": "normal", "transitions": "none", "look": "teal_night", "beat_zooms": False,
+                    "open_with_best": False, "keep_sound": False, "length": 30, "slow_motion": True,
+                    "speed_ramps": False, "sound_effects": False, "letterbox": True,
+                    "energy_cuts": True},
+    },
 }
 
 # Request words for each preset, checked in this order.
 WORDS: list[tuple[Preset, str]] = [
+    ("cinematic", r"\bcinematic (edit|reel|video|montage|style|cut)s?\b|\bmusic[\s-]video\b|\bmovie[\s-]style\b|"
+                  r"\b(film|movie) trailer\b|\btrailer[\s-](edit|style)"),
     ("lyric", r"\blyric(al)? (edit|video|reel)s?\b|\b(with|show|add|put)( the)?( song'?s?)? lyrics\b|\blyrics (edit|video|on (the )?(screen|video))"),
     ("viral", r"\bviral\b|\btrending\b|\bvelocity edit|\b(insta(gram)?|tiktok|capcut)[\s-]*(style )?(edit|reel)s?\b|"
               r"\b(an?|my) edit\b|\bedit (like|that goes) (the )?(viral|trend)"),

@@ -11,7 +11,7 @@ Aspect = Literal["9:16", "16:9", "1:1", "original"]
 Pace = Literal["relaxed", "normal", "fast"]
 # Colour treatments the renderer knows. "none" leaves the picture as it was filmed.
 Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid", "film", "vhs",
-               "teal_orange", "neon"]
+               "teal_orange", "neon", "teal_night"]
 CaptionSize = Literal["small", "medium", "large"]
 CaptionPosition = Literal["bottom", "middle", "top"]
 # "line" shows the sentence with the spoken word lit up; "pop" shows a few words at a time, big, popping in as
@@ -27,7 +27,7 @@ TitleStyle = Literal["bold", "elegant", "minimal"]  # the lettering of titles
 TransitionStyle = Literal["auto", "none", "between", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip", "flash",
                           "glitch", "viral"]
 # Ready-made kinds of video. A preset fills the form's choices and changes which moments are judged best.
-Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights", "viral", "lyric"]
+Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights", "viral", "lyric", "cinematic"]
 # Lyrics of the song on the picture, in a montage: their lettering, colour, where they sit, and how they appear.
 # "mix" colours the lines white and pink in turn; "auto" puts each line in the empty space beside the person.
 LyricStyle = Literal["elegant", "bold", "minimal"]
@@ -70,6 +70,8 @@ class Options(Strict):
     lyrics_text: str | None = Field(None, max_length=6000)  # the lyrics as the user wrote them, for their spelling
     lyric_style: LyricStyle | None = None
     lyric_color: LyricColor | None = None
+    letterbox: bool | None = None  # widescreen bars: the picture is a wide strip across the frame
+    energy_cuts: bool | None = None  # montage: cut by the song's energy, with bursts and a black pause before the drop
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
@@ -212,6 +214,8 @@ class EditPlan(Strict):
     lyric_color: LyricColor = "mix"
     lyric_position: LyricPosition = "auto"
     lyric_reveal: LyricReveal = "word"
+    letterbox: bool = False  # the picture is a 2.39:1 strip, with black bars above and below
+    blackouts: list[tuple[float, float]] = Field([], max_length=10)  # seconds of the video when the picture is black
     transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
     beat_zooms: bool = False
     titles: list[Title] = Field([], max_length=20)

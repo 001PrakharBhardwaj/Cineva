@@ -177,4 +177,4 @@ def test_prompts_change_the_finished_video(client, tmp_path):
 
 
 def test_every_look_renders():
-    assert set(LOOKS) == {"none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid", "film", "vhs", "teal_orange", "neon"}
+    assert set(LOOKS) == {"none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid", "film", "vhs", "teal_orange", "neon", "teal_night"}

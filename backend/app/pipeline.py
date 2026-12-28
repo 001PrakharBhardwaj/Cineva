@@ -97,7 +97,8 @@ def analyse_montage(folder: Path, files: list[dict], stage=lambda name, f: None)
             path, share = folder / f["file"], (0.05 + 0.45 * n / len(files), 0.45 / len(files))
             if f["kind"] == "music":
                 stage("Finding the beat of the song", share[0])
-                song = Song(f["file"], media.probe_music(path), media.beats(path, work))
+                times, energy, hits = media.song_beats(path, work)
+                song = Song(f["file"], media.probe_music(path), times, energy=energy, hits=hits)
                 continue
             stage(f"Looking at file {n + 1} of {len(files)}", share[0])
             if f["kind"] == "photo":
@@ -180,6 +181,8 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
     plan.sound_effects = bool(o.sound_effects if o.sound_effects is not None
                               else not talking and plan.transitions in ("dynamic", "viral") and plan.music is not None)
     plan.shake = bool(o.shake) and not talking
+    if o.letterbox is not None:
+        plan.letterbox = o.letterbox
     if o.lyric_style:
         plan.lyric_style = o.lyric_style
     if o.lyric_color:

@@ -26,7 +26,8 @@ def _analysis(a: Analysis) -> dict:
 def save(folder: Path, items: list[Analysis], song: Song | None) -> None:
     data = {"version": 1, "items": [_analysis(a) for a in items],
             "song": {"source": song.source, "media": song.media.model_dump(), "beats": song.beats,
-                     "lyrics": [x.model_dump() for x in song.lyrics], "heard": song.heard} if song else None}
+                     "lyrics": [x.model_dump() for x in song.lyrics], "heard": song.heard,
+                     "energy": song.energy, "hits": song.hits} if song else None}
     (folder / FILE).write_text(json.dumps(data, separators=(",", ":"), default=float), encoding="utf-8")
 
 
@@ -44,7 +45,8 @@ def load(folder: Path) -> tuple[list[Analysis], Song | None] | None:
                  for a in data["items"]]
         s = data["song"]
         song = Song(s["source"], Media.model_validate(s["media"]), s["beats"],
-                    [Lyric.model_validate(x) for x in s.get("lyrics", [])], s.get("heard", False)) if s else None
+                    [Lyric.model_validate(x) for x in s.get("lyrics", [])], s.get("heard", False),
+                    s.get("energy", []), s.get("hits", [])) if s else None
         return items, song
     except (ValueError, KeyError, TypeError):
         return None

@@ -23,6 +23,7 @@ const LOOK_CSS: Record<Look, string> = {
   film: 'sepia(.3) contrast(.92) brightness(1.04) saturate(.85)', vhs: 'saturate(1.4) contrast(.9) blur(.6px) brightness(1.05)',
   teal_orange: 'contrast(1.1) saturate(1.15) hue-rotate(-8deg) sepia(.15)',
   neon: 'contrast(1.15) saturate(1.3) brightness(.9) hue-rotate(-12deg)',
+  teal_night: 'contrast(1.18) saturate(.7) brightness(.88) hue-rotate(12deg) sepia(.08)',
 }
 
 /** The song's lines in the video: shown or not, their lettering, colour and place, and each line's words. */
@@ -340,7 +341,8 @@ function DemoPlayer({ plan, parts, now, setNow, original, name, label }: {
   })
   return (
     <div className="demo-player">
-      <div className="demo-frame" style={{ aspectRatio: `${plan.width} / ${plan.height}` }}>
+      <div className={'demo-frame' + (plan.letterbox ? ' bars' : '') + (plan.blackouts.some(([a, b]) => a <= now && now < b) ? ' blackout' : '')}
+        style={{ aspectRatio: `${plan.width} / ${plan.height}`, ['--band' as string]: `${Math.min(100, (plan.width / 2.39 / plan.height) * 100)}%` }}>
         <div className={'demo-screen' + (titles.length ? ' behind' : '')}>
           <Icon name="play" size={34} />
           <span>Your video plays here</span>
@@ -768,6 +770,8 @@ export function Editor({ project, refresh, close }: Props) {
                       <Switch label="Zooms on the beat" hint="A quick punch in on strong beats" checked={plan.beat_zooms}
                         onChange={(v) => setPlan({ ...plan, beat_zooms: v })} />
                     )}
+                    <Switch label="Widescreen bars" hint="Black bars above and below, as in cinema"
+                      checked={!!plan.letterbox} onChange={(v) => setPlan({ ...plan, letterbox: v })} />
                     {montage && (
                       <Switch label="Camera shake" hint="The picture jolts on beat cuts and beat zooms, as in viral reels"
                         checked={!!plan.shake} onChange={(v) => setPlan({ ...plan, shake: v })} />

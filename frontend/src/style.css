@@ -462,3 +462,9 @@ em { font-style: normal; padding: 2px 0; color: var(--faint); font-size: 13px; }
 .demo-lyric.bottom { left: 0; right: 0; max-width: none; text-align: center; bottom: 8%; }
 .demo-lyric span { opacity: 0; filter: blur(4px); transition: opacity .3s, filter .3s; }
 .demo-lyric span.on { opacity: 1; filter: none; }
+/* Widescreen bars and the black before the drop, in the demo player */
+.demo-frame.bars::before, .demo-frame.bars::after { content: ""; position: absolute; left: 0; right: 0; height: calc((100% - var(--band)) / 2);
+  background: #000; z-index: 2; pointer-events: none; }
+.demo-frame.bars::before { top: 0; }
+.demo-frame.bars::after { bottom: 0; }
+.demo-frame.blackout .demo-screen { filter: brightness(0); }

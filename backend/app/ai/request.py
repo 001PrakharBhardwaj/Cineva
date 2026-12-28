@@ -42,6 +42,9 @@ class Request(BaseModel):
     lyric_color: LyricColor | None = None
     lyric_position: LyricPosition | None = None
     lyric_reveal: LyricReveal | None = None
+    letterbox: bool | None = Field(None, description="Widescreen black bars above and below the picture")
+    energy_cuts: bool | None = Field(None, description="Cut by the song's energy: long calm shots, quick bursts on "
+                                     "hard hits, black before the drop")
     freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
     speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
     caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
@@ -63,6 +66,8 @@ NUMBER = r"(\d+(?:\.\d+)?|" + "|".join(sorted(map(re.escape, NUMBERS), key=len, 
 
 # Checked in this order; the first that matches is the look. Words that only set brightness come last.
 LOOKS: list[tuple[Look, str]] = [
+    ("teal_night", r"\bteal night|\bcold (night )?(look|tones?|grade)|\bmusic[\s-]video (look|colou?rs?|grade)|"
+                   r"\bdark teal|\bcyan (look|tones?)"),
     ("neon", r"\bneon\b|night (city )?(look|vibe|colou?rs?)|\bcyberpunk"),
     ("vhs", r"\bvhs\b|camcorder|\b(90s|y2k|retro tape|home video) (look|style|vibe|feel)"),
     ("film", r"film grain|\bgrainy\b|\bgrain\b|vintage|old film|\b(retro|analog(ue)?|35 ?mm|kodak|film camera) (look|style|vibe|feel|film)?"),
@@ -129,7 +134,7 @@ def rules_request(prompt: str) -> Request:
         r.pace = "relaxed"
     if said(t, r"\b(vertical|portrait|reels?|shorts|tiktok|stor(y|ies)|9[:x]16)\b"):
         r.aspect = "9:16"
-    elif said(t, r"\b(youtube|widescreen|horizontal|16[:x]9)\b|\bwide\b|\blandscape\b(?! (shot|scene|clip|view))"):
+    elif said(t, r"\b(youtube|widescreen(?![\s-]bars?)|horizontal|16[:x]9)\b|\bwide\b|\blandscape\b(?! (shot|scene|clip|view))"):
         r.aspect = "16:9"
     elif said(t, r"\bsquare\b|\b1[:x]1\b|instagram post"):
         r.aspect = "1:1"
@@ -165,6 +170,8 @@ def rules_request(prompt: str) -> Request:
             r.unsupported.append(f"mixing colour looks (only one is used: {look_name(looks[0])})")
     elif said(t, r"natural|no filter|as filmed|original colou?rs?"):
         r.look = "none"
+    if r.preset == "cinematic" and r.look == "cinematic":
+        r.look = None  # "a cinematic edit" names the kind of video; its own look (teal night) goes with it
     if said(t, r"keep (the )?(ums?|uhs?|fillers?)|leave (in )?(the )?(ums?|uhs?)"):
         r.remove_fillers = False
     elif said(t, r"(cut|remove|drop) (the )?(ums?|uhs?|fillers?|filler words)"):
@@ -220,6 +227,16 @@ def speeds(t: str, r: Request, no: str) -> None:
                r"cancel\w*)|\bclean(er)? (up )?(the )?(sound|audio|voice)|\bdenois|\bcrisp(er)? (audio|sound|voice)"):
         r.clean_sound = True
     lyric_words(t, r)
+    if said(t, r"\b(no|without|remove|drop|lose|take (off|out)|don't (add|want|use))( the| any)? (black |widescreen |cinema |movie |film )?bars"):
+        r.letterbox = False
+    elif said(t, r"\b(cinematic|cinema|widescreen|wide[\s-]screen|black|movie|film) bars?\b|\bletter[\s-]?box"):
+        r.letterbox = True
+    if said(t, r"\b(even|steady|regular) cuts\b|\bno (fast |quick )?bursts"):
+        r.energy_cuts = False
+    elif said(t, r"\bcut\w* (it )?(to|with|by) the (song'?s |music'?s )?energy|\b(fast|quick|rapid)[\s-]?(fire )?(cut )?bursts?|"
+                 r"\brapid[\s-]fire cuts|\b(pause|black|blackout|go black) (before|on|at) the drop|\bfollow\w* the "
+                 r"(song'?s |music'?s )?(energy|build)"):
+        r.energy_cuts = True
     shaking = r"(camera |screen |beat |zoom )?shak(e|es|ing)\b(?!n)( effects?| on the beats?)?"
     if said(t, not_ + shaking + r"( effects?)|\b(no|without|stop the) (camera |screen |beat )shak"):
         r.shake = False
@@ -313,7 +330,8 @@ def apply(r: Request, o: Options) -> Options:
                                  "speed_ramps": r.speed_ramps, "caption_style": r.caption_style,
                                  "sound_effects": r.sound_effects, "clean_sound": r.clean_sound,
                                  "steady": r.steady, "shake": r.shake, "lyrics": r.lyrics,
-                                 "lyric_style": r.lyric_style, "lyric_color": r.lyric_color}.items()
+                                 "lyric_style": r.lyric_style, "lyric_color": r.lyric_color,
+                                 "letterbox": r.letterbox, "energy_cuts": r.energy_cuts}.items()
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
@@ -381,6 +399,9 @@ def fit(r: Request, mode: Literal["talking", "montage"], length: bool = True) ->
             r.unsupported.append("song lyrics in a talking video (make a montage with a song: a lyric edit)")
         r.slow_motion = r.speed_ramps = r.sound_effects = r.shake = None
         r.lyrics = r.lyric_style = r.lyric_color = r.lyric_position = r.lyric_reveal = None
+        if r.energy_cuts:
+            r.unsupported.append("cutting a talking video by a song's energy (it is cut where the speaker pauses)")
+        r.energy_cuts = None
         if r.open_with_best:
             r.unsupported.append("moving the best moment of a talking video to the start")
         if r.keep_sound is False:
@@ -426,6 +447,10 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append("speed ramps" if r.speed_ramps else "no speed ramps")
     if r.shake is not None:
         parts.append("camera shake on the beat" if r.shake else "no camera shake")
+    if r.letterbox is not None:
+        parts.append("widescreen bars" if r.letterbox else "no widescreen bars")
+    if r.energy_cuts is not None:
+        parts.append("cuts that follow the song's energy" if r.energy_cuts else "even cuts on the beat")
     if r.lyrics is not None:
         parts.append(("the song's lyrics" + (f" in {r.lyric_color}" if r.lyric_color and r.lyric_color != "mix" else "")
                       + (f" on the {r.lyric_position}" if r.lyric_position in ("left", "right") else ""))

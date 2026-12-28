@@ -29,6 +29,9 @@ LOOKS = {  # colour treatments, applied to the finished picture
            "noise=alls=16:allf=t+u,vignette=PI/6",
     # The blockbuster grade: blue-green shadows, orange skin and highlights.
     "teal_orange": "colorbalance=rs=-0.09:gs=0.02:bs=0.11:rh=0.09:gh=0.02:bh=-0.09,eq=contrast=1.08:saturation=1.12",
+    # Cold night: deep blacks, blue-green shadows and light, little colour, as in music videos shot at night.
+    "teal_night": "eq=contrast=1.16:brightness=-0.035:saturation=0.72:gamma=0.95,"
+                  "colorbalance=rs=-0.12:gs=0.02:bs=0.07:rm=-0.09:gm=0.03:bm=0.05:rh=-0.05:gh=0.02:bh=0.03,vignette=PI/4.5",
     # Night in the city: deep blacks, lights pushed towards red and magenta.
     "neon": "eq=contrast=1.12:brightness=-0.03:saturation=1.18,colorbalance=rs=0.07:gs=-0.05:bs=0.06:rm=0.05:gm=-0.04:bm=0.05,"
             "vignette=PI/5",
@@ -58,6 +61,16 @@ WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
 def even(x: float) -> int:
     return max(2, int(x // 2) * 2)
+
+
+WIDESCREEN = 2.39  # the shape of the picture between widescreen bars, as in cinema
+
+
+def pic_size(p: EditPlan) -> tuple[int, int]:
+    """The size of the moving picture: the whole frame, or with widescreen bars the strip between them."""
+    if p.letterbox and p.width / p.height < WIDESCREEN - 0.05:
+        return p.width, even(p.width / WIDESCREEN)
+    return p.width, p.height
 
 
 def frames_of(c: Clip, fps: int) -> int:
@@ -149,7 +162,7 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
                  timing: Timing | None = None, trf: str | None = None) -> str:
     """head and tail are extra frames before and after the clip, overlapped by transitions.
     pad of them are a held first frame, where the video has no footage before the clip."""
-    W, H, n = p.width, p.height, frames_of(c, p.fps)
+    (W, H), n = pic_size(p), frames_of(c, p.fps)
     total = head + n + tail
     ratio = W / H
     cw, ch = min(m.width, m.height * ratio), min(m.height, m.width / ratio)
@@ -398,7 +411,8 @@ def subject_x(c: Clip, m: Media, p: EditPlan) -> float | None:
     if m.kind == "music" or (not c.path and c.focus_x == 0.5 and c.focus_y == 0.5):
         return None
     fx = sum(pt[1] for pt in c.path) / len(c.path) if c.path else c.focus_x
-    cw = min(m.width, m.height * p.width / p.height)
+    pw, ph = pic_size(p)
+    cw = min(m.width, m.height * pw / ph)
     x0 = min(max(fx * m.width - cw / 2, 0), m.width - cw)
     return (fx * m.width - x0) / cw
 
@@ -530,7 +544,7 @@ def piece_name(c: Clip, m: Media, p: EditPlan, head: int, tail: int) -> str:
     clip = c.model_dump(mode="json", exclude={"id", "enabled", "kind", "transition", "transition_seconds"})
     # 0 and 0.0 are the same setting: numbers are written one way, so a saved plan names the same piece.
     clip = json.loads(json.dumps(clip), parse_int=float)
-    what = {"v": CACHE_VERSION, "clip": clip, "media": m.model_dump(), "size": [p.width, p.height, p.fps],
+    what = {"v": CACHE_VERSION, "clip": clip, "media": m.model_dump(), "size": [*pic_size(p), p.fps],
             "handles": [head, tail]}
     return hashlib.sha1(json.dumps(what, sort_keys=True).encode()).hexdigest()[:20] + ".mkv"
 
@@ -617,7 +631,7 @@ def effect_graph(p: EditPlan, shakes: list[float], glitches: list[float], src: s
         graph += [f"{now}split=2[fxbase][fxcopy]",
                   f"[fxcopy]crop=w=iw*{SHAKE_CROP}:h=ih*{SHAKE_CROP}"
                   f":x='(iw-ow)/2*(1+min(1,{amp})*sin(t*71))':y='(ih-oh)/2*(1+min(1,{amp})*cos(t*53))',"
-                  f"scale={p.width}:{p.height}:flags=bicubic,setsar=1[fxshaken]",
+                  "scale={}:{}:flags=bicubic,setsar=1[fxshaken]".format(*pic_size(p)),
                   f"[fxbase][fxshaken]overlay=enable='{on}'[fxjolted]"]
         now = "[fxjolted]"
     if glitches:
@@ -757,6 +771,12 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], ["[0:v]null[joined]", "[0:a]anull[sound]"]
         short, preset, crf, audio_rate = QUALITY[quality]
         picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
+        if p.blackouts:  # a moment of black, such as just before the drop
+            on = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in p.blackouts)
+            picture.insert(0, f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{on}'")
+        bw, bh = pic_size(p)
+        if bh < p.height:  # widescreen bars: the strip sits in the middle of a black frame
+            picture.append(f"pad={p.width}:{p.height}:0:{(p.height - bh) // 2 // 2 * 2}:black")
         if write_captions(p, work / "captions.ass", media):  # captions and titles go on after the look, so they keep their colours
             picture.append("ass=captions.ass")
         if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions

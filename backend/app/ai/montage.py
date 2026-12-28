@@ -12,7 +12,7 @@ from ..media import FrameInfo
 from ..schema import Clip, EditPlan, Lyric, Media, Music, Options, Zoom
 from .base import Analysis
 from .presets import END_STRONG, PLAIN, Taste, taste as taste_of
-from . import lyrics as lyr, speed
+from . import cinematic as cine, lyrics as lyr, speed
 
 SHOT = {"relaxed": 3.2, "normal": 2.2, "fast": 1.3}  # seconds a shot lasts with no music
 EDGE = 0.4  # never use the very start or end of a recording: the camera is still being steadied
@@ -30,6 +30,12 @@ class Song:
     beats: list[float]
     lyrics: list[Lyric] = field(default_factory=list)  # found only for a lyric edit
     heard: bool = False  # whether the song was listened to for lyrics (it may have none)
+    energy: list[float] = field(default_factory=list)  # per beat: how loud, 0 to 1 (see media.song_beats)
+    hits: list[float] = field(default_factory=list)  # per beat: how hard it hits, 0 to 1
+
+
+def wants_energy(o: Options) -> bool:
+    return o.energy_cuts if o.energy_cuts is not None else o.preset == "cinematic"
 
 
 def wants_lyrics(o: Options) -> bool:
@@ -226,8 +232,13 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     footage = sum(usable(a) for a in items) + shot * 1.2 * sum(a.media.kind == "photo" for a in items)
     target = max(3.0, min(float(o.length), footage))
     sung = song.lyrics if song and wants_lyrics(o) else []
+    bursts, black = [], None
+    energetic = bool(song and wants_energy(o) and len(song.beats) >= 16 and len(song.energy) == len(song.beats))
     if sung:  # a lyric edit: a new shot with every new line
         frames, song_start = lyr.cuts(sung, song.beats, target, song.media.duration, fps, shot)
+    elif energetic:  # a cinematic edit: long shots where the song is calm, bursts where it hits hardest
+        frames, song_start, bursts, black = cine.plan_cuts(song.beats, song.energy, song.hits, target,
+                                                           song.media.duration, fps)
     else:
         frames, song_start = shot_lengths(target, o.pace, song, fps, o.shot_seconds)
     counts = share(items, len(frames))
@@ -254,6 +265,22 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
                               zoom=zoom, focus_x=x, focus_y=y, volume=1.0, path=speed.track(a.frames, s, e)))
     if not clips:
         raise ValueError("None of these files had anything usable in them")
+    by_source = {a.source: a for a in items}
+    if bursts and len(clips) == len(frames):
+        made = cine.add_bursts(clips, bursts, by_source, fps, score_range, best_window)
+        old = iter(value)  # burst shots are never the "best shot": they are too short to be
+        value = [0.0 if c.id == "b" else next(old) for c in clips]
+        for i, c in enumerate(clips):
+            c.id = f"c{i + 1}"
+        if made:
+            notes.append(f"{made} hard hit{'s' if made > 1 else ''} of the song break{'' if made > 1 else 's'} into a "
+                         "burst of very quick shots.")
+    if energetic:
+        notes.append("The cuts follow the song's energy: long shots where it is calm, quicker as it builds.")
+        if black:
+            notes.append("The picture goes black for a moment just before the drop.")
+    elif o.energy_cuts and song:
+        notes.append("The song is too short or has no clear beat, so the cuts follow its beat evenly instead.")
     if o.open_with_best and len(clips) > 1 and not sung:  # in a lyric edit the shots follow the song's lines
         # Every shot lasts whole beats, so moving one keeps the cuts on the beat.
         best = int(np.argmax(value))
@@ -267,7 +294,6 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
                 clips.append(clips.pop(second))
                 value.append(value.pop(second))
                 notes.append("The next strongest shot was moved to the end.")
-    by_source = {a.source: a for a in items}
     notes += speed.plan(clips, by_source, value, o, lambda a: frame_scores(a.frames, score_range, taste))
     clips[0].fade_in = clips[-1].fade_out = True
 
@@ -302,4 +328,5 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     if dark:
         notes.append(f"{len(dark)} file(s) are dark. The brightest parts of them were used.")
     return EditPlan(width=w, height=h, fps=fps, show_captions=False, clips=clips, music=music,
-                    planned_by="rules", notes=notes, lyrics=song.lyrics if song else [], show_lyrics=bool(sung))
+                    planned_by="rules", notes=notes, lyrics=song.lyrics if song else [], show_lyrics=bool(sung),
+                    blackouts=[black] if black else [])
