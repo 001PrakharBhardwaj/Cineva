@@ -299,7 +299,9 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
 
     music = None
     if song:
-        music = Music(source=song.source, start=round(song_start, 3), beats=song.beats[:20000])
+        music = Music(source=song.source, start=round(song_start, 3), beats=song.beats[:20000],
+                      energy=song.energy[:20000] if len(song.energy) == len(song.beats) else [],
+                      hits=song.hits[:20000] if len(song.hits) == len(song.beats) else [])
         for c in clips:
             c.volume = UNDER_MUSIC if o.keep_sound else 0.0
         if len(song.beats) < 8:

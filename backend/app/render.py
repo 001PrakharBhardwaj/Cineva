@@ -54,6 +54,7 @@ XFADE = {"dissolve": "fade", "fade_black": "fadeblack", "slide": "slideleft", "w
          "whip": "hblur", "flash": "fadewhite"}  # FFmpeg's names for each transition
 OVERLAPS = set(XFADE)  # transitions that blend two shots; a glitch is a cut, hit by an effect
 SHAKE_SECONDS, GLITCH_SECONDS = 0.32, 0.16  # how long a jolt of the camera, and a glitch, last
+FLASH_SECONDS, LEAK_SECONDS = 0.28, 1.1  # how long a flash and a light leak last
 SHAKE_CROP = 0.92  # the shaking picture is cropped in this far, so its edges never show
 PUNCH, PUNCH_IN, PUNCH_OUT = 0.1, 0.07, 0.23  # a beat zoom: how far, and seconds to push in and to come back
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
@@ -204,6 +205,8 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
         f += [f"scale={W * 2}:{H * 2}:flags=bicubic:out_range=tv",
               f"zoompan=z='{a}+({b - a:.4f})*on/{total}{punches(c, p.fps, head)}'"
               f":x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}':d=1:s={W}x{H}:fps={p.fps}"]
+    if c.reverse:  # played backwards: the frames, already at the video's size, in the opposite order
+        f.append("reverse")
     f += ["setsar=1", "format=yuv420p"]
     f.append(f"tpad=stop_mode=clone:stop_duration={(tail + round(c.hold * p.fps)) / p.fps + 1:.3f}")
     fade, start, end = min(FADE, n / p.fps / 3), head / p.fps, (head + n) / p.fps
@@ -247,6 +250,7 @@ def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path, head: int 
     speed = tempo(c.speed) if m.kind == "video" and not c.speed_to else []
     audio = ",".join([f"aresample={AUDIO_RATE}:async=1:first_pts=0,aformat=channel_layouts=stereo,apad",
                       f"atrim={offset:.6f}:{offset + played:.6f},asetpts=PTS-STARTPTS", *speed,
+                      *(["areverse"] if c.reverse else []),
                       f"apad,atrim=0:{length:.6f},asetpts=PTS-STARTPTS,volume={volume:.3f}",
                       f"afade=t=in:d={fin:.4f},afade=t=out:st={length - fout:.4f}:d={fout:.4f}"])
     args += ["-map", "0:v:0", "-map", "0:a:0" if m.has_audio else "1:a:0",
@@ -601,7 +605,7 @@ def beat_effects(p: EditPlan, clips: list[Clip]) -> tuple[list[float], list[floa
             if i and c.transition in ("cut", "glitch", "flash") and i % 2 == 1:
                 shakes.append(at)
             shakes += [at + t for t in c.punches]
-    shakes = sorted(shakes)
+    shakes = sorted(shakes + list(p.jolts))
     kept = []
     for t in shakes:  # two jolts on top of each other read as one long wobble
         if not kept or t - kept[-1] >= SHAKE_SECONDS:
@@ -770,11 +774,17 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             (work / "list.txt").write_text("".join(f"file '../pieces/{n}'\n" for n in names))
             args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], ["[0:v]null[joined]", "[0:a]anull[sound]"]
         short, preset, crf, audio_rate = QUALITY[quality]
-        picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
-        if p.blackouts:  # a moment of black, such as just before the drop
-            on = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in p.blackouts)
-            picture.insert(0, f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{on}'")
         bw, bh = pic_size(p)
+        graded = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
+        if p.colour_from:  # black and white while the song builds; the colour comes in on the drop
+            graded.insert(0, f"hue=s=0:enable='lt(t,{p.colour_from:.3f})'")
+        dark = [*p.blackouts, *p.strobes]
+        if dark:  # moments of black: before the drop, or a strobe flickering into it
+            on = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in dark)
+            graded.insert(0, f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{on}'")
+        picture = []
+        if p.flashes:  # a burst of white light that fades within a quarter of a second
+            picture.append(f"eq=eval=frame:brightness='min(0.85,0.85*({windows(p.flashes, FLASH_SECONDS)}))'")
         if bh < p.height:  # widescreen bars: the strip sits in the middle of a black frame
             picture.append(f"pad={p.width}:{p.height}:0:{(p.height - bh) // 2 // 2 * 2}:black")
         if write_captions(p, work / "captions.ass", media):  # captions and titles go on after the look, so they keep their colours
@@ -788,7 +798,28 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             joined = "[hit]"
         else:
             joined = "[joined]"
-        graph.append(joined + ",".join([*picture, "format=yuv420p"]) + "[v]")
+        graph.append(joined + (",".join(graded) or "null") + "[graded]")
+        now = "[graded]"
+        if p.glow:  # the bright parts bleed soft light around them
+            # Blurred at a quarter of the size, which looks the same for a soft glow and takes a sixteenth of the work.
+            sigma = max(2, round(bw * 0.0045))
+            graph += [f"{now}format=gbrp,split[glowa][glowb]",
+                      f"[glowb]scale={even(bw / 4)}:{even(bh / 4)},gblur=sigma={sigma},scale={bw}:{bh}:flags=bilinear[glowc]",
+                      "[glowa][glowc]blend=all_mode=screen:all_opacity=0.38,format=yuv420p[glowed]"]
+            now = "[glowed]"
+        if p.leaks:  # warm light drifting across, swelling and fading around each moment
+            k = args.count("-i")
+            # The light is made small and smooth, faded in and out there (cheap at that size), then enlarged.
+            sw, sh = even(bw / 8), even(bh / 8)
+            args += ["-f", "lavfi", "-i", f"gradients=s={sw}x{sh}:c0=0xff7a1f:c1=0x2a0800:c2=0xffb347:c3=0x000000"
+                                          f":nb_colors=4:speed=0.02:r={p.fps}:d={total + 1:.2f}"]
+            env = "+".join(f"if(between(T,{a - LEAK_SECONDS / 2:.3f},{a + LEAK_SECONDS / 2:.3f}),"
+                           f"0.8*sin(PI*(T-{a - LEAK_SECONDS / 2:.3f})/{LEAK_SECONDS}),0)" for a in p.leaks)
+            graph += [f"[{k}:v]format=gbrp,geq=r='r(X,Y)*({env})':g='g(X,Y)*({env})':b='b(X,Y)*({env})',"
+                      f"scale={bw}:{bh}:flags=bicubic,setsar=1[leak]", f"{now}format=gbrp[leakbase]",
+                      "[leakbase][leak]blend=all_mode=screen:shortest=1,format=yuv420p[leaked]"]
+            now = "[leaked]"
+        graph.append(now + ",".join([*picture, "format=yuv420p"]) + "[v]")
         sound = "[sound]"
         if p.clean_sound:
             # Rumble and hum below the voice go, then steady hiss, learnt from the recording as it plays.

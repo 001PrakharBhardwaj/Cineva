@@ -166,7 +166,7 @@ def test_what_cannot_be_done_is_said(montage):
     out = change(plan, ctx, "shot 40 should go")
     assert out.plan is None and "there is no shot 40" in out.not_done[0]
     out = change(plan, ctx, "play it backwards")
-    assert out.plan is None and "playing clips backwards" in out.not_done
+    assert out.plan is None and any("whole video backwards" in x for x in out.not_done)
     out = change(plan, ctx, "remove beach and remove party")
     assert out.plan is not None and any(c.enabled for c in out.plan.clips)
     assert "that would leave nothing in the video" in out.not_done

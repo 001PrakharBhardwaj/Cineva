@@ -146,6 +146,13 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   break into bursts of very quick shots (a few frames each, from different clips), and the picture goes black for a
   moment just before the drop, which comes in on a new shot. Widescreen bars (a 2.39:1 strip, for any video) and a
   Teal night look. Ask for "a cinematic edit", "a music video", "black bars" or "quick bursts"
+- [x] 7.8 Effects that follow the song (an "effects director", from how music videos and effects-heavy edits are
+  made: map the song, hold back while it builds, release on the drop). Every montage with a song gets an intensity
+  (Off, Subtle, Bold, Extreme; chosen from the pace or the kind of video): zoom punches on the song's hardest hits,
+  camera jolts, a white flash and a jolt on the drop, black and white until the drop where the colour comes in, warm
+  light leaks drifting across cuts in calm parts, and at Extreme a strobe flickering into the drop. The effects are
+  placed again after every change, so they stay on the song. Also a soft Glow for any video, and any shot can play
+  backwards ("play shot 3 backwards"). Ask for "extreme effects", "subtle effects", "no effects" or "dreamy glow"
 
 ## Known limits
 
@@ -160,6 +167,9 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - Montages have no captions, and speech in the clips is not transcribed.
 - Cinematic bursts pick the sharpest, most-moving moments of other clips, not close-ups by what they show (that needs
   a vision model). A song that stays equally loud has no drop, so it gets no black pause.
+- Flashes and strobes can be hard on people sensitive to flashing light: Extreme effects strobe into the drop. Choose
+  Bold or Subtle for videos shared widely. Videos made before 7.8 have no measured song, so their effects can't be
+  placed (make them again). Only a shot of 6 seconds or less can play backwards.
 - Lyrics heard from a song are less reliable than speech: the speech model hears singing over music only roughly, and
   writes Hindi in Devanagari. Pasting the lyrics gives exact words in your own spelling; the model then only times them.
   Lines can be corrected in the editor. The flowing capital uses French Script MT where Office installed it, else Gabriola.

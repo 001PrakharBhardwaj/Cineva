@@ -181,6 +181,10 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
     plan.sound_effects = bool(o.sound_effects if o.sound_effects is not None
                               else not talking and plan.transitions in ("dynamic", "viral") and plan.music is not None)
     plan.shake = bool(o.shake) and not talking
+    if not talking and plan.music:
+        # Effects that follow the song. Left to Cineva, a quick edit gets bold ones, a normal one subtle ones.
+        plan.intensity = o.intensity or {"fast": "bold", "normal": "subtle"}.get(o.pace, "off")
+    plan.glow = bool(o.glow)
     if o.letterbox is not None:
         plan.letterbox = o.letterbox
     if o.lyric_style:

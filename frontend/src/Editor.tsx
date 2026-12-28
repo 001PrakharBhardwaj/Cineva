@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
-  api, CAPTION_STYLES, DEMO, media, LETTERING, LOOKS, LYRIC_COLORS, LYRIC_POSITIONS, LYRIC_STYLES, TRANSITIONS, seconds, size,
+  api, CAPTION_STYLES, DEMO, INTENSITIES, media, LETTERING, LOOKS, LYRIC_COLORS, LYRIC_POSITIONS, LYRIC_STYLES, TRANSITIONS, seconds, size,
   type Caption, type CaptionStyle, type Clip, type ExportFile, type Lyric,
   type Look, type Plan, type Project, type Quality, type SavedPlan, type Shape, type Title, type TitleStyle, type TransitionStyle,
 } from './api'
@@ -702,6 +702,10 @@ export function Editor({ project, refresh, close }: Props) {
                                 <input type="checkbox" checked={c.steady} onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, steady: e.target.checked } : x)))} />
                                 Steady
                               </label>
+                              <label className="check">
+                                <input type="checkbox" checked={!!c.reverse} onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, reverse: e.target.checked } : x)))} />
+                                Backwards
+                              </label>
                             </span>
                           )}
                         </div>
@@ -770,6 +774,17 @@ export function Editor({ project, refresh, close }: Props) {
                       <Switch label="Zooms on the beat" hint="A quick punch in on strong beats" checked={plan.beat_zooms}
                         onChange={(v) => setPlan({ ...plan, beat_zooms: v })} />
                     )}
+                    {montage && plan.music && (
+                      <>
+                        <span className="field-label">Effects that follow the song</span>
+                        <Segmented label="Effects" value={plan.intensity} options={INTENSITIES}
+                          onChange={(v) => setPlan({ ...plan, intensity: v })} />
+                        <small className="hint">Zoom punches on its hardest hits, jolts and flashes, the colour coming in on the drop,
+                          light leaks in calm parts{plan.intensity === 'extreme' ? ', and a strobe into the drop' : ''}.</small>
+                      </>
+                    )}
+                    <Switch label="Glow" hint="Soft light around the bright parts" checked={!!plan.glow}
+                      onChange={(v) => setPlan({ ...plan, glow: v })} />
                     <Switch label="Widescreen bars" hint="Black bars above and below, as in cinema"
                       checked={!!plan.letterbox} onChange={(v) => setPlan({ ...plan, letterbox: v })} />
                     {montage && (

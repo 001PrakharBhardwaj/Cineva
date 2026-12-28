@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ..schema import (Aspect, CaptionPosition, CaptionSize, CaptionStyle, EditPlan, Look, LyricColor, LyricPosition,
-                      LyricReveal, LyricStyle, Options, Pace, Preset, TransitionStyle)
+                      Intensity, LyricReveal, LyricStyle, Options, Pace, Preset, TransitionStyle)
 from . import presets
 from .speed import FREEZE
 from .titles import TimedText, add_text, clock, extract, set_title
@@ -45,6 +45,8 @@ class Request(BaseModel):
     letterbox: bool | None = Field(None, description="Widescreen black bars above and below the picture")
     energy_cuts: bool | None = Field(None, description="Cut by the song's energy: long calm shots, quick bursts on "
                                      "hard hits, black before the drop")
+    intensity: Intensity | None = Field(None, description="How many effects follow the song: off, subtle, bold, extreme")
+    glow: bool | None = Field(None, description="A soft dreamy glow on the bright parts")
     freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
     speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
     caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
@@ -82,7 +84,7 @@ LOOKS: list[tuple[Look, str]] = [
 ]
 NOT_YET = [  # things people ask for that the editor cannot do yet, and how to say so
     (r"time[\s-]*lapse|fast[\s-]*forward", "time-lapses"),
-    (r"\breverse\b|\brewind\b|\bplay\w* (it |them |the \w+ )?backwards?\b", "playing clips backwards"),
+    (r"\breverse\b|\brewind\b|\bplay\w* (it |them |the \w+ )?backwards?\b", "playing the whole video backwards (name a shot instead, for example: play shot 2 backwards)"),
     (r"\b(spin|3d|cube|page[\s-]?turn|morph|light[\s-]?leak) transitions?",
      "that kind of transition (dissolves, fades through black, slides, wipes, zooms, whips, flashes and glitches are available)"),
     (r"\blogo\b|watermark", "logos and watermarks"),
@@ -231,6 +233,20 @@ def speeds(t: str, r: Request, no: str) -> None:
         r.letterbox = False
     elif said(t, r"\b(cinematic|cinema|widescreen|wide[\s-]screen|black|movie|film) bars?\b|\bletter[\s-]?box"):
         r.letterbox = True
+    fx = r"(special )?(effects?|fx|vfx)"
+    if said(t, r"\b(no|without|zero|skip the|turn off the)( any)? " + fx + r"\b"):
+        r.intensity = "off"
+    elif said(t, r"\b(extreme|insane|crazy|intense|heavy|max(imum)?|over[\s-]the[\s-]top|lots of|loads of|tons of|full) "
+                 + fx + r"|\b(go|goes) (all out|crazy|wild|hard)\b|\bas many effects|\bhigh[\s-]intensity|\beffects? heavy"):
+        r.intensity = "extreme"
+    elif said(t, r"\b(bold|strong|more|big|punchy) " + fx + r"\b"):
+        r.intensity = "bold"
+    elif said(t, r"\b(subtle|light|few|minimal|soft|a (few|bit of)|some|less) " + fx + r"\b"):
+        r.intensity = "subtle"
+    if said(t, r"\b(no|without|remove|lose|turn off)( the)? (glow|bloom)"):
+        r.glow = False
+    elif said(t, r"\bglow(y|ing)?\b|\bdreamy\b|\bbloom\b|\bhazy\b"):
+        r.glow = True
     if said(t, r"\b(even|steady|regular) cuts\b|\bno (fast |quick )?bursts"):
         r.energy_cuts = False
     elif said(t, r"\bcut\w* (it )?(to|with|by) the (song'?s |music'?s )?energy|\b(fast|quick|rapid)[\s-]?(fire )?(cut )?bursts?|"
@@ -331,7 +347,8 @@ def apply(r: Request, o: Options) -> Options:
                                  "sound_effects": r.sound_effects, "clean_sound": r.clean_sound,
                                  "steady": r.steady, "shake": r.shake, "lyrics": r.lyrics,
                                  "lyric_style": r.lyric_style, "lyric_color": r.lyric_color,
-                                 "letterbox": r.letterbox, "energy_cuts": r.energy_cuts}.items()
+                                 "letterbox": r.letterbox, "energy_cuts": r.energy_cuts, "intensity": r.intensity,
+                                 "glow": r.glow}.items()
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
@@ -401,7 +418,9 @@ def fit(r: Request, mode: Literal["talking", "montage"], length: bool = True) ->
         r.lyrics = r.lyric_style = r.lyric_color = r.lyric_position = r.lyric_reveal = None
         if r.energy_cuts:
             r.unsupported.append("cutting a talking video by a song's energy (it is cut where the speaker pauses)")
-        r.energy_cuts = None
+        if r.intensity and r.intensity != "off":
+            r.unsupported.append("effects placed by a song in a talking video (they follow a montage's music)")
+        r.energy_cuts = r.intensity = None
         if r.open_with_best:
             r.unsupported.append("moving the best moment of a talking video to the start")
         if r.keep_sound is False:
@@ -447,6 +466,10 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append("speed ramps" if r.speed_ramps else "no speed ramps")
     if r.shake is not None:
         parts.append("camera shake on the beat" if r.shake else "no camera shake")
+    if r.intensity:
+        parts.append("no effects" if r.intensity == "off" else f"{r.intensity} effects that follow the song")
+    if r.glow is not None:
+        parts.append("a soft glow" if r.glow else "no glow")
     if r.letterbox is not None:
         parts.append("widescreen bars" if r.letterbox else "no widescreen bars")
     if r.energy_cuts is not None:

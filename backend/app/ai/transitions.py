@@ -76,6 +76,8 @@ def dress(plan: EditPlan, media: dict[str, Media]) -> EditPlan:
             c.transition, c.transition_seconds = kind, round(seconds, 3)
     if plan.beat_zooms and plan.music and len(plan.music.beats) >= 8:
         punch(plan, on)
+    from .director import direct
+    direct(plan, on)  # effects placed by the song, for the plan's intensity
     return plan
 
 

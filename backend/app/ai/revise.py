@@ -29,7 +29,8 @@ log = logging.getLogger(__name__)
 
 # "improve" is a complaint such as "the last shot is boring": other footage in a montage, less talk in a talking video.
 Action = Literal["remove", "shorten", "lengthen", "restore", "replace", "improve", "move_first", "move_last",
-                 "move_earlier", "move_later", "swap", "slow", "ramp", "normal_speed", "freeze", "steady"]
+                 "move_earlier", "move_later", "swap", "slow", "ramp", "normal_speed", "freeze", "steady",
+                 "reverse", "forwards"]
 Where = Literal["intro", "ending", "shot", "about", "file", "at"]
 SIZES = ["small", "medium", "large"]
 SCRAP = 0.25  # a piece of a part shorter than this is not worth keeping on its own
@@ -81,7 +82,7 @@ AMOUNT = r"(\d+(?:\.\d+)?|half a|an?|" + "|".join(SMALL) + r")"
 SECS = r"\s*(?:s|secs?|seconds?)\b"
 VERBS = (r"(?:cut|remove|delete|drop|shorten|trim|make|move|put|replace|swap|switch|bring|add|use|start|end|open|"
          r"close|finish|change|turn|give|keep|lengthen|extend|get|take|lose|skip|mute|set|hold|show|hide|undo|"
-         r"stabili[sz]e|steady|freeze|slow|speed|play|clean|ramp)")
+         r"stabili[sz]e|steady|freeze|slow|speed|play|clean|ramp|reverse|rewind)")
 # Words that start a new setting after "and": "bigger captions and warmer colours", "warm and no zooms".
 SETTING = (r"(?:no|less|more|bigger|smaller|larger|warmer|cooler|colder|brighter|darker|louder|quieter|softer|faster|"
            r"slower|shorter|longer|the (?:captions?|subtitles?|music|song|colou?rs?|look|zooms?))")
@@ -89,6 +90,8 @@ UNDO = r"^(undo|go back|revert|change it back|put it back the way it was|previou
 SAYS = r"(?:say|said|says|saying|mention\w*|talk\w* about|speak\w* about)"
 
 ACTIONS: list[tuple[Action, str]] = [  # checked in this order
+    ("forwards", r"\bforwards?\b|\bnot (backwards|in reverse|reversed)\b|\bun-?reverse"),
+    ("reverse", r"\bbackwards?\b|\breverse[ds]?\b|\brewind|\bin reverse\b"),
     ("normal_speed", r"\b(normal|original|regular|real[\s-]time|usual) speed\b|\b(no|without|not in|take (out )?the) "
                      r"(more )?(slow[\s-]*mo\w*|speed[\s-]*ramps?|ramps?)\b|\bun-?slow|\bspeed (it )?back up\b"),
     ("slow", r"\bslow[\s-]*mo|\bslow (it |that |this |them )?down\b|\bin slow\b"),
@@ -229,7 +232,7 @@ def read_settings(c: str, rev: Revision) -> bool:
             rev.unread.append(c)
         return True
     bars = plain_request(c)
-    if bars.letterbox is not None or bars.energy_cuts is not None:
+    if bars.letterbox is not None or bars.energy_cuts is not None or bars.intensity or bars.glow is not None:
         take(bars)
         return True
     if said(c, r"\blyric"):
@@ -1152,6 +1155,26 @@ class Editing:
         if self.montage and s.open_with_best:
             self.open_with_best()
         self.speeds(s)
+        if s.intensity:
+            if not self.montage or not p.music:
+                self.not_done.append("effects that follow a song need a montage with a song")
+            elif s.intensity != "off" and not p.music.energy:
+                self.not_done.append("effects that follow the song (this video was made before Cineva measured songs: "
+                                     "make it again)")
+            elif s.intensity == p.intensity:
+                self.not_done.append(f"it already has {s.intensity} effects" if s.intensity != "off" else "it has no effects")
+            else:
+                p.intensity = s.intensity
+                self.option_changes["intensity"] = s.intensity
+                self.done.append("took the effects out" if s.intensity == "off"
+                                 else f"used {s.intensity} effects that follow the song")
+        if s.glow is not None:
+            if s.glow == p.glow:
+                self.not_done.append("it already glows" if s.glow else "it has no glow")
+            else:
+                p.glow = s.glow
+                self.option_changes["glow"] = s.glow
+                self.done.append("added a soft glow" if s.glow else "took the glow off")
         if s.letterbox is not None:
             if s.letterbox == p.letterbox:
                 self.not_done.append("it already has widescreen bars" if s.letterbox else "it has no widescreen bars")
@@ -1378,6 +1401,26 @@ class Editing:
         c.hold = sp.FREEZE
         self.done.append(f"froze the last frame of {self.name(c)} for {sp.FREEZE:g} seconds")
 
+    def do_reverse(self, ch: Change) -> None:
+        for c in self.parts(ch) or []:
+            if self.is_photo(c):
+                self.not_done.append(f"{self.name(c)} is a photo: it has no movement to play backwards")
+            elif c.reverse:
+                self.not_done.append(f"{self.name(c)} already plays backwards")
+            elif c.seconds() > 6:
+                self.not_done.append(f"{self.name(c)} is too long to play backwards (6 seconds at most)")
+            else:
+                c.reverse = True
+                self.done.append(f"{self.name(c)} plays backwards")
+
+    def do_forwards(self, ch: Change) -> None:
+        for c in self.parts(ch) or []:
+            if c.reverse:
+                c.reverse = False
+                self.done.append(f"{self.name(c)} plays forwards again")
+            else:
+                self.not_done.append(f"{self.name(c)} already plays forwards")
+
     def do_steady(self, ch: Change) -> None:
         parts = self.parts(ch)
         if not parts:
@@ -1575,7 +1618,7 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     """Settings chosen on the old plan that a fresh plan should keep."""
     new.look, new.grade = old.look, old.grade
     new.transitions, new.beat_zooms, new.shake = old.transitions, old.beat_zooms, old.shake
-    new.letterbox = old.letterbox
+    new.letterbox, new.intensity, new.glow = old.letterbox, old.intensity, old.glow
     if old.lyrics:  # lines the user corrected stay corrected
         new.lyrics = old.lyrics
     new.show_lyrics = old.show_lyrics and bool(new.lyrics)

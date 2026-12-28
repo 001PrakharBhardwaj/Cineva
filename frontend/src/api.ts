@@ -30,6 +30,8 @@ export type Options = {
   lyric_color?: LyricColor | null
   letterbox?: boolean | null
   energy_cuts?: boolean | null
+  intensity?: Intensity | null
+  glow?: boolean | null
   title?: string | null
   subtitle?: string | null
   end_text?: string | null
@@ -49,7 +51,7 @@ export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highli
 /** What a preset chooses for one kind of video. */
 export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
   'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers' | 'caption_style' | 'slow_motion' |
-  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects' | 'shake' | 'lyrics' | 'letterbox' | 'energy_cuts'>>
+  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects' | 'shake' | 'lyrics' | 'letterbox' | 'energy_cuts' | 'intensity'>>
 export type PresetInfo = {
   name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices
   lettering: TitleStyle; hints: { title?: string; subtitle?: string; end_text?: string }
@@ -82,17 +84,19 @@ export type Clip = {
   kind: 'keep' | 'silence' | 'filler'; zoom: { start: number; end: number }; focus_x: number; focus_y: number
   volume: number; fade_in: boolean; fade_out: boolean
   transition: Transition; transition_seconds: number; punches: number[]
-  speed: number; speed_to: number | null; hold: number; steady: boolean; path: [number, number, number][]
+  speed: number; speed_to: number | null; hold: number; steady: boolean; path: [number, number, number][]; reverse: boolean
 }
 /** Seconds of footage a clip shows, as they last in the finished video, before any freeze. */
 export const played = (c: Clip) => (c.end - c.start) / (c.speed_to ? (c.speed + c.speed_to) / 2 : c.speed)
 /** How long a clip lasts in the finished video. */
 export const seconds = (c: Clip) => played(c) + c.hold
-export type Music = { source: string; start: number; volume: number; beats: number[] }
+export type Music = { source: string; start: number; volume: number; beats: number[]; energy?: number[]; hits?: number[] }
 export type Word = { text: string; start: number; end: number }
 export type Caption = { id: string; source: string; words: Word[]; highlight: boolean }
 /** One sung line of the song; its times are seconds of the song. */
 export type Lyric = { id: string; words: Word[] }
+export type Intensity = 'off' | 'subtle' | 'bold' | 'extreme'
+export const INTENSITIES: [Intensity, string][] = [['off', 'Off'], ['subtle', 'Subtle'], ['bold', 'Bold'], ['extreme', 'Extreme']]
 export type LyricStyle = 'elegant' | 'bold' | 'minimal'
 export type LyricColor = 'mix' | 'white' | 'pink' | 'gold' | 'blue'
 export type LyricPosition = 'auto' | 'left' | 'right' | 'center' | 'bottom'
@@ -110,7 +114,8 @@ export type Plan = {
   shake: boolean
   lyrics: Lyric[]; show_lyrics: boolean; lyric_style: LyricStyle; lyric_color: LyricColor
   lyric_position: LyricPosition; lyric_reveal: 'word' | 'line'
-  letterbox: boolean; blackouts: [number, number][]
+  letterbox: boolean; blackouts: [number, number][]; intensity: Intensity; glow: boolean
+  flashes: number[]; jolts: number[]; strobes: [number, number][]; leaks: number[]; colour_from: number | null
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {

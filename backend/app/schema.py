@@ -34,6 +34,9 @@ LyricStyle = Literal["elegant", "bold", "minimal"]
 LyricColor = Literal["mix", "white", "pink", "gold", "blue"]
 LyricPosition = Literal["auto", "left", "right", "center", "bottom"]
 LyricReveal = Literal["word", "line"]
+# How many effects the song's structure gets: punches on its hits, jolts, flashes and a colour reveal on the drop,
+# light leaks in calm parts, a strobe into the drop. "off" leaves effects to the other settings.
+Intensity = Literal["off", "subtle", "bold", "extreme"]
 
 
 class Strict(BaseModel):
@@ -72,6 +75,8 @@ class Options(Strict):
     lyric_color: LyricColor | None = None
     letterbox: bool | None = None  # widescreen bars: the picture is a wide strip across the frame
     energy_cuts: bool | None = None  # montage: cut by the song's energy, with bursts and a black pause before the drop
+    intensity: Intensity | None = None  # montage with a song: effects placed by the song; None: the preset's
+    glow: bool | None = None  # a soft glow on the bright parts of the picture
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
@@ -121,6 +126,7 @@ class Clip(Strict):
     steady: bool = False  # steady a shaky shot (the picture is cropped in a little)
     # Where the crop follows a moving face: (source time, x, y), x and y as fractions. Empty: focus_x, focus_y.
     path: list[tuple[float, float, float]] = Field([], max_length=80)
+    reverse: bool = False  # the shot plays backwards (a rewind)
 
     def played(self) -> float:
         """Seconds of the source footage, as they last in the finished video, before any freeze."""
@@ -180,6 +186,8 @@ class Music(Strict):
     start: float = Field(0, ge=0)  # where in the song the video begins
     volume: float = Field(1.0, ge=0, le=2)
     beats: list[float] = Field([], max_length=20000)  # song times, kept so changes can stay on the beat
+    energy: list[float] = Field([], max_length=20000)  # per beat, how loud the song is (0 to 1)
+    hits: list[float] = Field([], max_length=20000)  # per beat, how hard it hits (0 to 1)
 
 
 class Grade(Strict):
@@ -216,6 +224,14 @@ class EditPlan(Strict):
     lyric_reveal: LyricReveal = "word"
     letterbox: bool = False  # the picture is a 2.39:1 strip, with black bars above and below
     blackouts: list[tuple[float, float]] = Field([], max_length=10)  # seconds of the video when the picture is black
+    intensity: Intensity = "off"
+    glow: bool = False
+    # Placed by the effects director from the song (ai/director.py), again after every change: seconds of the video.
+    flashes: list[float] = Field([], max_length=60)  # a burst of white light
+    jolts: list[float] = Field([], max_length=80)  # the camera jolts
+    strobes: list[tuple[float, float]] = Field([], max_length=40)  # moments of black, flickering
+    leaks: list[float] = Field([], max_length=30)  # a warm light leak drifts across
+    colour_from: float | None = None  # black and white until this moment, then colour (on the drop)
     transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
     beat_zooms: bool = False
     titles: list[Title] = Field([], max_length=20)

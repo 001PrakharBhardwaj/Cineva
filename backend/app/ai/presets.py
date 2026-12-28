@@ -62,14 +62,14 @@ PRESETS: dict[str, dict] = {
         "lettering": "bold", "hints": {"title": "Cafe Lila", "end_text": "Open daily, 8am to 10pm"},
         "montage": {"pace": "fast", "transitions": "dynamic", "look": "bright", "beat_zooms": True,
                     "open_with_best": True, "keep_sound": False, "length": 15, "speed_ramps": True,
-                    "sound_effects": True},
+                    "sound_effects": True, "intensity": "bold"},
     },
     "highlights": {
         "title": "Highlights", "blurb": "Sport or action: slow motion, speed ramps and whooshes, best moments first and last.",
         "lettering": "bold", "hints": {"title": "Season highlights"},
         "montage": {"pace": "fast", "transitions": "dynamic", "look": "cinematic", "beat_zooms": True,
                     "open_with_best": True, "length": 30, "slow_motion": True, "speed_ramps": True,
-                    "sound_effects": True},
+                    "sound_effects": True, "intensity": "bold"},
     },
     "viral": {
         "title": "Viral reel", "blurb": "The trending reel edit: the best moment first as a hook, hard cuts on the beat, "
@@ -79,7 +79,7 @@ PRESETS: dict[str, dict] = {
                     "remove_fillers": True, "transitions": "none", "caption_style": "word", "clean_sound": True},
         "montage": {"pace": "fast", "transitions": "viral", "look": "vivid", "beat_zooms": True,
                     "open_with_best": True, "keep_sound": False, "length": 15, "slow_motion": True,
-                    "speed_ramps": True, "sound_effects": True, "shake": True},
+                    "speed_ramps": True, "sound_effects": True, "shake": True, "intensity": "extreme"},
     },
     "lyric": {
         "title": "Lyric edit", "blurb": "The song's words appear as they are sung, word by word, in elegant lettering "
@@ -87,7 +87,7 @@ PRESETS: dict[str, dict] = {
         "lettering": "elegant", "hints": {"title": "Night rides"},
         "montage": {"pace": "normal", "transitions": "none", "look": "cinematic", "beat_zooms": False,
                     "open_with_best": False, "keep_sound": False, "length": 20, "slow_motion": False,
-                    "speed_ramps": False, "steady": False, "sound_effects": False, "lyrics": True},
+                    "speed_ramps": False, "steady": False, "sound_effects": False, "lyrics": True, "intensity": "off"},
     },
     "cinematic": {
         "title": "Cinematic", "blurb": "Cut like a music video: widescreen bars, a cold night look, long shots where the "
@@ -97,7 +97,7 @@ PRESETS: dict[str, dict] = {
         "montage": {"pace": "normal", "transitions": "none", "look": "teal_night", "beat_zooms": False,
                     "open_with_best": False, "keep_sound": False, "length": 30, "slow_motion": True,
                     "speed_ramps": False, "sound_effects": False, "letterbox": True,
-                    "energy_cuts": True},
+                    "energy_cuts": True, "intensity": "subtle"},
     },
 }
 
