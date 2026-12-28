@@ -47,6 +47,9 @@ class Request(BaseModel):
                                      "hard hits, black before the drop")
     intensity: Intensity | None = Field(None, description="How many effects follow the song: off, subtle, bold, extreme")
     glow: bool | None = Field(None, description="A soft dreamy glow on the bright parts")
+    song_part: Literal["best", "start"] | None = Field(None, description="Which part of the song: its best part "
+                                                       "(chorus, drop) or its beginning")
+    song_start: float | None = Field(None, ge=0, le=3600, description="Second of the song where the video starts")
     freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
     speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
     caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
@@ -107,6 +110,33 @@ TRANSITION_NAMES = {"auto": "transitions chosen for the pace", "none": "straight
                     "viral": "viral-style cuts with flashes and glitches on the beat"}
 
 
+SONG = r"(?:song|music|track|audio|soundtrack)"
+CLOCK = r"(\d{1,2}):(\d{2})|(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b"
+
+
+def song_words(t: str) -> tuple[str | None, float | None, str]:
+    """Which part of the song is asked for: a time ("start the song at 1:05"), its best part ("use the chorus"),
+    or its beginning. Returns the part, the time, and the text without the words that said so."""
+    m = (re.search(r"\b(?:start|begin|play|use|cut)\w*(?: the)? " + SONG + r"(?: (?:part|bit))? (?:at|from)(?: the)? (?:" + CLOCK + r")"
+                   r"(?: (?:mark|point|of it|in))?", t)
+         or re.search(r"\b" + SONG + r" (?:from|starting at|at) (?:" + CLOCK + r")", t)
+         or re.search(r"\b(?:from|at) (?:" + CLOCK + r") (?:of|in|into) the " + SONG, t))
+    if m:
+        mins, secs, plain = m.group(1), m.group(2), m.group(3)
+        at = int(mins) * 60 + int(secs) if mins is not None else float(plain)
+        return None, float(min(3600, at)), t[:m.start()] + " " + t[m.end():]
+    m = re.search(r"\b(?:use|with|from|start (?:at|with|on)|play|pick|take|only)( the)? (chorus|hook|drop|best part|"
+                  r"catch(?:y|iest) part|strongest part|main part|loudest part|peak)\b(?: of the " + SONG + r")?|"
+                  r"\b(?:the )?" + SONG + r"'?s? (chorus|hook|drop|best part)\b|\bbest part of the " + SONG, t)
+    if m:
+        return "best", None, t[:m.start()] + " " + t[m.end():]
+    m = re.search(r"\b(?:from|at) the (?:very )?(?:start|beginning) of the " + SONG + r"|\b" + SONG +
+                  r" from the (?:very )?(?:start|beginning)|\buse the (?:song'?s )?intro\b", t)
+    if m:
+        return "start", None, t[:m.start()] + " " + t[m.end():]
+    return None, None, t
+
+
 def seconds(text: str) -> int | None:
     m = (re.search(r"\b" + NUMBER + r"[\s-]*(secs?|seconds?|mins?|minutes?)\b", text)
          or re.search(r"\b(\d+(?:\.\d+)?)(s|m)\b", text))  # "30s", "2m"
@@ -126,7 +156,8 @@ def rules_request(prompt: str) -> Request:
     # "Fast and Furious" is never read as asking for a fast pace.
     found, prompt = extract(prompt)
     t = " " + re.sub(r"\s+", " ", prompt.lower().replace("’", "'")) + " "
-    r = Request(length=seconds(t), preset=presets.detect(t), title=found.title, subtitle=found.subtitle,
+    part, at, t = song_words(t)  # read and taken out first: "start the song at 45 seconds" is not a length
+    r = Request(song_part=part, song_start=at, length=seconds(t), preset=presets.detect(t), title=found.title, subtitle=found.subtitle,
                 end_text=found.end_text, texts=found.texts)
     if found.asked_without_words:
         r.unsupported.append("a title without its words (write them in quotes, for example: title “Goa 2026”)")
@@ -348,7 +379,7 @@ def apply(r: Request, o: Options) -> Options:
                                  "steady": r.steady, "shake": r.shake, "lyrics": r.lyrics,
                                  "lyric_style": r.lyric_style, "lyric_color": r.lyric_color,
                                  "letterbox": r.letterbox, "energy_cuts": r.energy_cuts, "intensity": r.intensity,
-                                 "glow": r.glow}.items()
+                                 "glow": r.glow, "song_part": r.song_part, "song_start": r.song_start}.items()
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
@@ -466,6 +497,10 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append("speed ramps" if r.speed_ramps else "no speed ramps")
     if r.shake is not None:
         parts.append("camera shake on the beat" if r.shake else "no camera shake")
+    if r.song_start is not None:
+        parts.append(f"the song from {clock(r.song_start)}")
+    elif r.song_part:
+        parts.append("the best part of the song" if r.song_part == "best" else "the song from its beginning")
     if r.intensity:
         parts.append("no effects" if r.intensity == "off" else f"{r.intensity} effects that follow the song")
     if r.glow is not None:

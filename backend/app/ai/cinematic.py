@@ -38,7 +38,7 @@ def find_drop(energy: np.ndarray) -> tuple[int, float]:
 
 
 def plan_cuts(beats: list[float], energy: list[float], hits: list[float], target: float, duration: float,
-              fps: int) -> tuple[list[int], float, list[tuple[int, float]], tuple[float, float] | None]:
+              fps: int, begin: float | None = None) -> tuple[list[int], float, list[tuple[int, float]], tuple[float, float] | None]:
     """Shot lengths in frames, where in the song the video starts, the shots that end in a burst (with how many
     seconds the burst takes), and when the picture goes black before the drop (seconds of the video)."""
     b = np.array(beats)
@@ -49,7 +49,9 @@ def plan_cuts(beats: list[float], energy: list[float], hits: list[float], target
     drop, rise = find_drop(raw)  # the averages in find_drop smooth it already; more would move the drop early
     has_drop = drop > 0 and rise >= MIN_RISE
     s0 = 0
-    if has_drop:  # the drop comes about two fifths of the way in: time to build up to it, time after
+    if begin is not None:  # the part of the song the user chose
+        s0 = min(int(np.searchsorted(b, begin - 0.01)), len(b) - 2)
+    elif has_drop:  # the drop comes about two fifths of the way in: time to build up to it, time after
         s0 = int(np.searchsorted(b, b[drop] - 0.4 * target))
         while s0 > 0 and b[-1] - b[s0] < target:
             s0 -= 1

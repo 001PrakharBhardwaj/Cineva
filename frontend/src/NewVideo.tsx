@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   api, CAPTION_STYLES, INTENSITIES, LETTERING, LOOKS, size as bytes, TRANSITIONS, type CaptionStyle, type Intensity, type Look, type Options, type Preset,
   type PresetInfo, type Project, type TitleStyle, type TransitionStyle,
@@ -55,6 +55,90 @@ function Preview({ file }: { file: File }) {
 }
 
 /** A file the video can have besides the footage: a song, or a video whose style is copied. */
+const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+
+/** Which part of the song the video uses: Cineva's choice, its beginning, or a part dragged on its waveform. */
+function SongPart({ file, length, o, set }: { file: File; length: number; o: Options; set: (x: Partial<Options>) => void }) {
+  const [bars, setBars] = useState<number[]>([])
+  const [duration, setDuration] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const audio = useRef<HTMLAudioElement | null>(null)
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let live = true
+    const url = URL.createObjectURL(file)
+    audio.current = new Audio(url)
+    file.arrayBuffer().then((b) => new AudioContext().decodeAudioData(b)).then((buf) => {
+      if (!live) return
+      const data = buf.getChannelData(0)
+      const n = 160
+      const step = Math.floor(data.length / n)
+      const out: number[] = []
+      for (let i = 0; i < n; i++) {
+        let sum = 0
+        for (let j = i * step; j < (i + 1) * step; j += 16) sum += data[j] * data[j]
+        out.push(Math.sqrt(sum / (step / 16)))
+      }
+      const top = Math.max(...out, 1e-6)
+      setBars(out.map((v) => v / top))
+      setDuration(buf.duration)
+    }).catch(() => setDuration(0))
+    return () => { live = false; audio.current?.pause(); URL.revokeObjectURL(url) }
+  }, [file])
+  const mode = o.song_start != null ? 'choose' : o.song_part === 'start' ? 'start' : 'auto'
+  const span = Math.min(length, duration || length)
+  const start = Math.min(o.song_start ?? 0, Math.max(0, duration - span))
+  function place(clientX: number) {
+    const box = strip.current?.getBoundingClientRect()
+    if (!box || !duration) return
+    const t = ((clientX - box.left) / box.width) * duration - span / 2
+    set({ song_part: null, song_start: Math.round(Math.max(0, Math.min(duration - span, t)) * 10) / 10 })
+  }
+  function preview() {
+    const a = audio.current
+    if (!a) return
+    if (playing) { a.pause(); setPlaying(false); return }
+    a.currentTime = mode === 'choose' ? start : 0
+    a.play().then(() => setPlaying(true)).catch(() => {})
+    const stop = () => { if (a.currentTime >= (mode === 'choose' ? start : 0) + span) { a.pause(); setPlaying(false); a.removeEventListener('timeupdate', stop) } }
+    a.addEventListener('timeupdate', stop)
+    a.onpause = () => setPlaying(false)
+  }
+  return (
+    <div className="song-part">
+      <span className="field-label">Part of the song</span>
+      <Segmented label="Part of the song" value={mode}
+        options={[['auto', 'Cineva chooses'], ['start', 'From the start'], ['choose', 'Choose the part']]}
+        onChange={(v) => set(v === 'auto' ? { song_part: null, song_start: null } : v === 'start' ? { song_part: 'start', song_start: null }
+          : { song_part: null, song_start: o.song_start ?? 0 })} />
+      {mode === 'auto' && <small className="hint">Its strongest stretch, usually the chorus or the drop (a lyric edit opens on the first sung line).</small>}
+      {mode === 'choose' && (
+        <>
+          <div className="wave" ref={strip} role="slider" aria-label="Where the song starts" tabIndex={0}
+            aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(start)}
+            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); place(e.clientX) }}
+            onPointerMove={(e) => { if (e.buttons) place(e.clientX) }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault()
+                const t = start + (e.key === 'ArrowRight' ? 1 : -1)
+                set({ song_part: null, song_start: Math.max(0, Math.min(duration - span, t)) })
+              }
+            }}>
+            {bars.map((v, i) => <span key={i} style={{ height: `${12 + v * 88}%` }} />)}
+            {duration > 0 && <div className="wave-box" style={{ left: `${(start / duration) * 100}%`, width: `${(span / duration) * 100}%` }} />}
+          </div>
+          <div className="wave-foot">
+            <span>{duration ? `${mmss(start)} – ${mmss(start + span)} of ${mmss(duration)}` : 'Reading the song…'}</span>
+            <button type="button" className="chip" onClick={preview} disabled={!duration}>{playing ? 'Stop' : 'Listen to this part'}</button>
+          </div>
+          <small className="hint">Drag along the song, or use the arrow keys. The cuts still land on its beat.</small>
+        </>
+      )}
+    </div>
+  )
+}
+
 function Extra({ icon, title, file, empty, accept, choose, clear, label }: {
   icon: string; title: string; file?: File; empty: string; accept: string; choose: (f: File) => void; clear: () => void; label: string
 }) {
@@ -204,6 +288,7 @@ export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) 
       <Extra icon="music" title="Music" file={music} label="Choose a song" accept="audio/*" choose={setMusic} clear={() => setMusic(undefined)}
         empty={montage ? 'Optional. Without a song, the clips keep their own sound.' : 'Optional: plays quietly under the talking and dips whenever someone speaks.'} />
       {music && <p className="hint">Use music you have the right to use. The song never leaves this computer.</p>}
+      {music && <SongPart file={music} length={montage ? o.length : 30} o={o} set={set} />}
       {montage && music && (
         <div className="lyrics-field">
           <Switch label="Show the song’s lyrics" hint="Word by word as they are sung, with a new shot on every line (a lyric edit)"

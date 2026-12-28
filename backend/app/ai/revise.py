@@ -57,6 +57,7 @@ class Revision(BaseModel):
     music: Literal["on", "off", "louder", "quieter"] | None = None
     sound: Literal["louder", "quieter"] | None = None  # the clips' own sound
     length_step: int = 0  # -1 shorter, 1 longer, when no length is given
+    song_shift: int = 0  # -1 an earlier part of the song, 1 a later one
     drop_titles: list[str] = []  # "opening", "ending", "all", or the words of one text, lowercased
     title_style: TitleStyle | None = None
     title_position: CaptionPosition | None = None
@@ -230,6 +231,13 @@ def read_settings(c: str, rev: Revision) -> bool:
         if not (rev.title_style or rev.title_position or rev.drop_titles or rev.settings.title or rev.settings.end_text
                 or rev.settings.texts or rev.settings.unsupported):
             rev.unread.append(c)
+        return True
+    if said(c, r"\b(later|earlier|next|previous|different|another|other) (part|bit|section) of the (song|music|track)"):
+        rev.song_shift = -1 if said(c, r"\b(earlier|previous)\b") else 1
+        return True
+    tune = plain_request(c)
+    if tune.song_part or tune.song_start is not None:
+        take(tune)
         return True
     bars = plain_request(c)
     if bars.letterbox is not None or bars.energy_cuts is not None or bars.intensity or bars.glow is not None:
@@ -1562,6 +1570,26 @@ class Editing:
                                      else "the cuts are already even, on the beat")
         elif s.pace and o.shot_seconds and self.montage:
             update |= {"shot_seconds": None}
+        song_asked = s.song_part or s.song_start is not None or rev.song_shift
+        if song_asked and not self.p.music:
+            self.not_done.append("choosing a part of the song (this video has no song)")
+        elif song_asked and not self.montage:  # a song under a talking video: it only starts elsewhere
+            m = self.p.music
+            m.start = 0.0 if s.song_part == "start" else round(max(0.0, s.song_start if s.song_start is not None
+                                                                   else m.start + 20 * rev.song_shift), 3)
+            if s.song_part == "best":
+                self.not_done.append("finding the best part of a song under a talking video (give a time instead, "
+                                     "for example: start the song at 1:05)")
+            else:
+                self.done.append(f"the song now starts at {clock(m.start)}")
+        elif song_asked:
+            if s.song_start is not None:
+                update |= {"song_start": float(s.song_start), "song_part": None}
+            elif s.song_part:
+                update |= {"song_start": None, "song_part": s.song_part}
+            else:
+                step = max(5.0, 0.75 * self.length()) * rev.song_shift
+                update |= {"song_start": round(max(0.0, self.p.music.start + step), 3), "song_part": None}
         if self.montage:
             total = self.length()
             length = s.length or (round(total * (0.7 if rev.length_step < 0 else 1.35)) if rev.length_step else None)
@@ -1585,6 +1613,11 @@ class Editing:
             bits.append(f"the {presets.PRESETS[update['preset']]['title'].lower()} style")
         if "pace" in update:
             bits.append(f"a {update['pace']} pace")
+        if "song_part" in update:
+            fresh_start = fresh.music.start if fresh.music else 0.0
+            bits.append("the best part of the song" if update["song_part"] == "best" else
+                        "the song from its beginning" if update["song_part"] == "start" else
+                        f"the song from {clock(fresh_start)}")
         if "energy_cuts" in update:
             bits.append("cuts that follow the song's energy" if update["energy_cuts"] else "even cuts on the beat")
         if "length" in update:

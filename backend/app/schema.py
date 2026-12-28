@@ -76,6 +76,10 @@ class Options(Strict):
     letterbox: bool | None = None  # widescreen bars: the picture is a wide strip across the frame
     energy_cuts: bool | None = None  # montage: cut by the song's energy, with bursts and a black pause before the drop
     intensity: Intensity | None = None  # montage with a song: effects placed by the song; None: the preset's
+    # Which part of the song: "best" is its strongest stretch, "start" its beginning; song_start (seconds) is a part
+    # the user chose and wins over both. None: what suits the edit (the best part; a lyric edit's first sung line).
+    song_part: Literal["best", "start"] | None = None
+    song_start: float | None = Field(None, ge=0, le=3600)
     glow: bool | None = None  # a soft glow on the bright parts of the picture
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)

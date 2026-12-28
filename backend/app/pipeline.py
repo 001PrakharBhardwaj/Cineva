@@ -225,7 +225,7 @@ def _run(id: str, plan_first: bool) -> None:
                 stage("Planning the edit", 0.52)
                 plan = provider.create_talks_plan(items, o, [f["name"] for f in videos])
                 if song:  # quietly under the voice, and quieter still while someone speaks
-                    plan.music = Music(source=song["file"], volume=TALK_MUSIC)
+                    plan.music = Music(source=song["file"], volume=TALK_MUSIC, start=o.song_start or 0.0)
                 plan = finished(styled(plan, st, [f for a in items for f in a.frames], o.mode), request, o, found)
                 validate_plan(plan, found)
                 number, all_media = db.save_plan(id, plan.model_dump_json(), FIRST_LABEL), found

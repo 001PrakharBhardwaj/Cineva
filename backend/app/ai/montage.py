@@ -12,7 +12,7 @@ from ..media import FrameInfo
 from ..schema import Clip, EditPlan, Lyric, Media, Music, Options, Zoom
 from .base import Analysis
 from .presets import END_STRONG, PLAIN, Taste, taste as taste_of
-from . import cinematic as cine, lyrics as lyr, speed
+from . import cinematic as cine, lyrics as lyr, songpart, speed
 
 SHOT = {"relaxed": 3.2, "normal": 2.2, "fast": 1.3}  # seconds a shot lasts with no music
 EDGE = 0.4  # never use the very start or end of a recording: the camera is still being steadied
@@ -81,7 +81,7 @@ def usable(a: Analysis) -> float:
 
 
 def shot_lengths(target: float, pace: str, song: Song | None, fps: int,
-                 want: float | None = None) -> tuple[list[int], float]:
+                 want: float | None = None, begin: float | None = None) -> tuple[list[int], float]:
     """Length of every shot in frames, and where in the song the video starts.
 
     With a song, every cut lands on a beat: shots last a whole number of beats, and the first
@@ -89,8 +89,10 @@ def shot_lengths(target: float, pace: str, song: Song | None, fps: int,
     """
     want = want or SHOT[pace]
     if song and len(song.beats) >= 8:
-        start = song.beats[0]
-        grid = [b - start for b in song.beats]
+        first = int(np.searchsorted(song.beats, (begin or 0.0) - 0.01)) if begin is not None else 0
+        first = min(first, len(song.beats) - 8)
+        start = song.beats[first]
+        grid = [b - start for b in song.beats[first:]]
         target = min(target, song.media.duration - start)
         period = float(np.median(np.diff(grid)))
         per = max(1, round(want / period))
@@ -234,13 +236,18 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     sung = song.lyrics if song and wants_lyrics(o) else []
     bursts, black = [], None
     energetic = bool(song and wants_energy(o) and len(song.beats) >= 16 and len(song.energy) == len(song.beats))
+    begin = None
+    if song:  # the part of the song: chosen, its beginning, its best part, or what suits the kind of edit
+        default = "best" if not (sung or energetic) else "auto"
+        begin = songpart.chosen_start(song.beats, song.energy, o, target, song.media.duration, default)
     if sung:  # a lyric edit: a new shot with every new line
-        frames, song_start = lyr.cuts(sung, song.beats, target, song.media.duration, fps, shot)
+        later = [l for l in sung if begin is None or l.words[0].start >= begin - 0.3]
+        frames, song_start = lyr.cuts(later or sung, song.beats, target, song.media.duration, fps, shot)
     elif energetic:  # a cinematic edit: long shots where the song is calm, bursts where it hits hardest
         frames, song_start, bursts, black = cine.plan_cuts(song.beats, song.energy, song.hits, target,
-                                                           song.media.duration, fps)
+                                                           song.media.duration, fps, begin)
     else:
-        frames, song_start = shot_lengths(target, o.pace, song, fps, o.shot_seconds)
+        frames, song_start = shot_lengths(target, o.pace, song, fps, o.shot_seconds, begin)
     counts = share(items, len(frames))
 
     clips, at, notes, value = [], 0, [], []

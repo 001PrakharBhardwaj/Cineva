@@ -153,6 +153,11 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   light leaks drifting across cuts in calm parts, and at Extreme a strobe flickering into the drop. The effects are
   placed again after every change, so they stay on the song. Also a soft Glow for any video, and any shot can play
   backwards ("play shot 3 backwards"). Ask for "extreme effects", "subtle effects", "no effects" or "dreamy glow"
+- [x] 7.9 The part of the song: by default a montage now uses the song's strongest stretch (loudest for the video's
+  whole length, starting where the song lifts, usually the chorus or the drop) instead of its intro. In the form, a
+  waveform of the song lets you choose "Cineva chooses", "From the start" or drag a box to any part and listen to it
+  first. Ask for "start the song at 1:05", "use the chorus" or "use the song from the beginning"; afterwards the
+  editor's Sound tab has Earlier part, Later part, Best part, From the start and a start time
 
 ## Known limits
 

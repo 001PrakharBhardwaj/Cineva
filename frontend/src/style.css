@@ -468,3 +468,14 @@ em { font-style: normal; padding: 2px 0; color: var(--faint); font-size: 13px; }
 .demo-frame.bars::before { top: 0; }
 .demo-frame.bars::after { bottom: 0; }
 .demo-frame.blackout .demo-screen { filter: brightness(0); }
+/* Part of the song */
+.song-part { display: grid; gap: 8px; margin-top: 4px; }
+.wave { position: relative; display: flex; align-items: center; gap: 1px; height: 64px; padding: 4px; border-radius: 10px;
+  background: var(--panel-2); cursor: pointer; touch-action: none; user-select: none; }
+.wave:focus-visible { outline: 2px solid var(--accent); }
+.wave span { flex: 1; min-width: 1px; border-radius: 1px; background: var(--muted); opacity: .55; }
+.wave-box { position: absolute; top: 2px; bottom: 2px; border-radius: 8px; border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent); pointer-events: none; }
+.wave-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.song-at { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.song-at input { width: 72px; margin-left: 6px; }

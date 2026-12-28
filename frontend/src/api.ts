@@ -32,6 +32,8 @@ export type Options = {
   energy_cuts?: boolean | null
   intensity?: Intensity | null
   glow?: boolean | null
+  song_part?: 'best' | 'start' | null
+  song_start?: number | null
   title?: string | null
   subtitle?: string | null
   end_text?: string | null

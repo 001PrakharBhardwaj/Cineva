@@ -806,6 +806,27 @@ export function Editor({ project, refresh, close }: Props) {
               )}
 
               {tab === 'sound' && (
+                <>
+                {plan.music && song && (
+                  <Group title="Part of the song" icon="music">
+                    <p className="hint">The video plays the song from {clock(plan.music.start)} to {clock(plan.music.start + kept)}.</p>
+                    <div className="chips small">
+                      <button type="button" className="chip" onClick={() => act(() => api.revise(id, 'use an earlier part of the song'))}>Earlier part</button>
+                      <button type="button" className="chip" onClick={() => act(() => api.revise(id, 'use a later part of the song'))}>Later part</button>
+                      {montage && <button type="button" className="chip" onClick={() => act(() => api.revise(id, 'use the best part of the song'))}>Best part</button>}
+                      <button type="button" className="chip" onClick={() => act(() => api.revise(id, 'use the song from the beginning'))}>From the start</button>
+                    </div>
+                    <form className="song-at" onSubmit={(e) => {
+                      e.preventDefault()
+                      const v = (new FormData(e.currentTarget).get('at') as string || '').trim()
+                      if (/^\d{1,2}:\d{2}$|^\d+$/.test(v)) act(() => api.revise(id, `start the song at ${v.includes(':') ? v : v + ' seconds'}`))
+                    }}>
+                      <label>Start at <input name="at" placeholder="1:05" size={6} maxLength={6} /></label>
+                      <button type="submit" className="chip">Use it</button>
+                    </form>
+                    {montage && <small className="hint">The shots are chosen again so the cuts land on the new part’s beat.</small>}
+                  </Group>
+                )}
                 <Group title="Sound" icon="music">
                   {song ? (
                     <Switch label={<>Music <span className="muted">{names[song.source]}</span></>}
@@ -819,6 +840,7 @@ export function Editor({ project, refresh, close }: Props) {
                         onChange={(v) => setPlan({ ...plan, clean_sound: v })} />}
                   <small className="hint">Ask “music quieter” or “make the voices louder” below the video for volume.</small>
                 </Group>
+                </>
               )}
 
               {tab === 'text' && (
