@@ -135,6 +135,12 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   velocity ramps every few shots, camera shake on the beat, white flash and glitch transitions with their own
   sounds, one-word captions for talking reels), and vintage film, VHS tape and teal-and-orange looks. Ask for
   "a viral reel", "an Instagram edit", "flash transitions", "camera shake" or "a vintage look"
+- [x] 7.6 Lyric edits: a "Lyric edit" kind of montage. The song's lyrics are heard by the speech model (or pasted,
+  and then shown in the user's own spelling, such as Hinglish, and timed to the singing), shown word by word as they
+  are sung in elegant lettering with a flowing capital, placed in the empty space beside the person, some lines
+  stacked a word to a row or led by one big script word, white and pink in turn. A new shot comes with every line.
+  Lyrics can be restyled, moved, recoloured and corrected in the editor's Text tab or by asking ("pink lyrics on
+  the left", "no lyrics"). There is also a Neon night look
 
 ## Known limits
 
@@ -147,6 +153,9 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
   so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
 - Montages have no captions, and speech in the clips is not transcribed.
+- Lyrics heard from a song are less reliable than speech: the speech model hears singing over music only roughly, and
+  writes Hindi in Devanagari. Pasting the lyrics gives exact words in your own spelling; the model then only times them.
+  Lines can be corrected in the editor. The flowing capital uses French Script MT where Office installed it, else Gabriola.
 - Slow motion is smoothest on footage filmed at 50 or 60 frames a second, which slows to half speed. Footage at 30 slows
   to 0.6 and blends neighbouring frames, which can look a little soft on fast movement. Proper in-between frames
   (optical flow) would make renders many times slower, so it is not used.
