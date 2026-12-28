@@ -17,6 +17,7 @@ const EXAMPLES = {
     'Slow and warm, like old summer memories', 'Fast, zoom transitions, zooms on the beat',
     'Highlights with slow motion, speed ramps and whooshes',
     'Viral Instagram edit: flashes, glitches and camera shake on the beat', 'Vintage film look with grain',
+    'Lyric edit with pink lyrics, neon night look',
     'Birthday party, title "Happy birthday!", end with "Love you"'],
 }
 const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
@@ -25,7 +26,7 @@ const isVideo = (f: File) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name)
 const PLAIN: Partial<Options> = {
   pace: 'normal', transitions: 'auto', look: null, beat_zooms: null, open_with_best: false, keep_sound: true,
   length: 30, captions: true, caption_size: null, zooms: true, remove_fillers: true, caption_style: null,
-  slow_motion: null, speed_ramps: null, steady: null, clean_sound: null, sound_effects: false, shake: false,
+  slow_motion: null, speed_ramps: null, steady: null, clean_sound: null, sound_effects: false, shake: false, lyrics: null,
 }
 // Slow motion and speed ramps, as one choice in the form.
 const SPEEDS: [string, string, boolean | null, boolean | null][] = [
@@ -201,6 +202,22 @@ export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) 
       <Extra icon="music" title="Music" file={music} label="Choose a song" accept="audio/*" choose={setMusic} clear={() => setMusic(undefined)}
         empty={montage ? 'Optional. Without a song, the clips keep their own sound.' : 'Optional: plays quietly under the talking and dips whenever someone speaks.'} />
       {music && <p className="hint">Use music you have the right to use. The song never leaves this computer.</p>}
+      {montage && music && (
+        <div className="lyrics-field">
+          <Switch label="Show the song’s lyrics" hint="Word by word as they are sung, with a new shot on every line (a lyric edit)"
+            checked={o.lyrics ?? o.preset === 'lyric'} onChange={(v) => set({ lyrics: v })} />
+          {(o.lyrics ?? o.preset === 'lyric') && (
+            <label className="ask">
+              <span className="field-label">Lyrics <em>recommended</em></span>
+              <textarea rows={5} maxLength={6000} value={o.lyrics_text ?? ''}
+                placeholder={'Paste the lyrics, one line per line, for example:\nRaat ki roshni mein\nHum chalte rahe'}
+                onChange={(e) => set({ lyrics_text: e.target.value || null })} />
+              <small className="hint">They are shown exactly as you write them (Hinglish works) and timed to the singing.
+                Left empty, Cineva writes down what it hears, which is harder to get right in songs. You can correct any line afterwards.</small>
+            </label>
+          )}
+        </div>
+      )}
     </>
   )
 

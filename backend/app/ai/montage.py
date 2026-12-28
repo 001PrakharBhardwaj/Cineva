@@ -4,15 +4,15 @@ Steps: score every sampled frame for picture quality, decide how long each shot 
 beat, or from the pace), share the shots out between the files in the order the user gave, then
 pick the best stretch of each video for its shots. The first shot fades in and the last fades out.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from ..media import FrameInfo
-from ..schema import Clip, EditPlan, Media, Music, Options, Zoom
+from ..schema import Clip, EditPlan, Lyric, Media, Music, Options, Zoom
 from .base import Analysis
 from .presets import END_STRONG, PLAIN, Taste, taste as taste_of
-from . import speed
+from . import lyrics as lyr, speed
 
 SHOT = {"relaxed": 3.2, "normal": 2.2, "fast": 1.3}  # seconds a shot lasts with no music
 EDGE = 0.4  # never use the very start or end of a recording: the camera is still being steadied
@@ -28,6 +28,12 @@ class Song:
     source: str
     media: Media
     beats: list[float]
+    lyrics: list[Lyric] = field(default_factory=list)  # found only for a lyric edit
+    heard: bool = False  # whether the song was listened to for lyrics (it may have none)
+
+
+def wants_lyrics(o: Options) -> bool:
+    return o.lyrics if o.lyrics is not None else o.preset == "lyric"
 
 
 def frame_scores(frames: list[FrameInfo], sharp_range: tuple[float, float], taste: Taste = PLAIN) -> np.ndarray:
@@ -219,7 +225,11 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     shot = o.shot_seconds or SHOT[o.pace]
     footage = sum(usable(a) for a in items) + shot * 1.2 * sum(a.media.kind == "photo" for a in items)
     target = max(3.0, min(float(o.length), footage))
-    frames, song_start = shot_lengths(target, o.pace, song, fps, o.shot_seconds)
+    sung = song.lyrics if song and wants_lyrics(o) else []
+    if sung:  # a lyric edit: a new shot with every new line
+        frames, song_start = lyr.cuts(sung, song.beats, target, song.media.duration, fps, shot)
+    else:
+        frames, song_start = shot_lengths(target, o.pace, song, fps, o.shot_seconds)
     counts = share(items, len(frames))
 
     clips, at, notes, value = [], 0, [], []
@@ -244,7 +254,7 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
                               zoom=zoom, focus_x=x, focus_y=y, volume=1.0, path=speed.track(a.frames, s, e)))
     if not clips:
         raise ValueError("None of these files had anything usable in them")
-    if o.open_with_best and len(clips) > 1:
+    if o.open_with_best and len(clips) > 1 and not sung:  # in a lyric edit the shots follow the song's lines
         # Every shot lasts whole beats, so moving one keeps the cuts on the beat.
         best = int(np.argmax(value))
         clips.insert(0, clips.pop(best))
@@ -270,6 +280,14 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
             notes.append("No clear beat was found in the song, so the cuts follow the pace you chose instead.")
     else:
         notes.append("No music was added. Add a song to have the cuts land on its beat.")
+    if wants_lyrics(o):
+        if not song:
+            notes.append("Add a song to show its lyrics.")
+        elif sung:
+            notes.append("The song's lyrics appear as they are sung, and the shots change with its lines.")
+        elif song.heard:
+            notes.append("No singing could be heard in the song, so there are no lyrics. Paste the lyrics "
+                         "to have them shown.")
     if poor:
         notes.append(f"{len(poor)} file(s) were left out because they are too dark, blurry or shaky.")
     used = {c.source for c in clips}
@@ -284,4 +302,4 @@ def plan_montage(items: list[Analysis], song: Song | None, o: Options) -> EditPl
     if dark:
         notes.append(f"{len(dark)} file(s) are dark. The brightest parts of them were used.")
     return EditPlan(width=w, height=h, fps=fps, show_captions=False, clips=clips, music=music,
-                    planned_by="rules", notes=notes)
+                    planned_by="rules", notes=notes, lyrics=song.lyrics if song else [], show_lyrics=bool(sung))

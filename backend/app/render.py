@@ -29,6 +29,9 @@ LOOKS = {  # colour treatments, applied to the finished picture
            "noise=alls=16:allf=t+u,vignette=PI/6",
     # The blockbuster grade: blue-green shadows, orange skin and highlights.
     "teal_orange": "colorbalance=rs=-0.09:gs=0.02:bs=0.11:rh=0.09:gh=0.02:bh=-0.09,eq=contrast=1.08:saturation=1.12",
+    # Night in the city: deep blacks, lights pushed towards red and magenta.
+    "neon": "eq=contrast=1.12:brightness=-0.03:saturation=1.18,colorbalance=rs=0.07:gs=-0.05:bs=0.06:rm=0.05:gm=-0.04:bm=0.05,"
+            "vignette=PI/5",
 }
 def grade_filter(g) -> str:
     """FFmpeg filters for a colour grade copied from a reference video."""
@@ -372,7 +375,125 @@ def title_lines(p: EditPlan) -> list[tuple[float, float, str]]:
     return out
 
 
-def write_captions(p: EditPlan, path: Path) -> bool:
+# Lyrics: the font, whether bold, how wide a letter is compared with its height, and letter spacing.
+LYRIC_FONTS = {"elegant": ("Georgia", 0, 0.5, 0), "bold": ("Arial Black", 1, 0.68, 0), "minimal": ("Segoe UI Light", 0, 0.5, 3)}
+def swash_font() -> tuple[str, float]:
+    """A script with flourishes, for the first letter of an elegant line and the big word of an accent, and how
+    much larger it is set to match the line. French Script comes with Office; Gabriola with every Windows."""
+    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    return ("French Script MT", 1.75) if (fonts / "FRSCRIPT.TTF").exists() else ("Gabriola", 1.6)
+
+
+def title_case(text: str) -> str:
+    return " ".join(w[:1].upper() + w[1:] for w in text.split(" "))
+SMALL_FONT = "Segoe UI"  # the small line under a big word
+# Colours as the caption format writes them (blue, green, red). "mix" takes turns.
+LYRIC_COLOURS = {"white": ["&HFFFFFF&"], "pink": ["&HC86EFF&"], "gold": ["&H6BC8F5&"], "blue": ["&HFFD27F&"],
+                 "mix": ["&HFFFFFF&", "&HC86EFF&"]}
+ACCENT = {"white": "&HC86EFF&", "pink": "&HC86EFF&", "gold": "&H6BC8F5&", "blue": "&HFFD27F&", "mix": "&HC86EFF&"}
+
+
+def subject_x(c: Clip, m: Media, p: EditPlan) -> float | None:
+    """Where the person is across the finished picture, 0 at the left; None when no face was found."""
+    if m.kind == "music" or (not c.path and c.focus_x == 0.5 and c.focus_y == 0.5):
+        return None
+    fx = sum(pt[1] for pt in c.path) / len(c.path) if c.path else c.focus_x
+    cw = min(m.width, m.height * p.width / p.height)
+    x0 = min(max(fx * m.width - cw / 2, 0), m.width - cw)
+    return (fx * m.width - x0) / cw
+
+
+def lyric_side(p: EditPlan, media: dict[str, Media] | None, spans, t: float) -> str:
+    """The empty side of the picture at time t: away from the person, below a person in the middle, or the middle
+    when there is nobody."""
+    if p.lyric_position != "auto":
+        return p.lyric_position
+    shot = next((c for at, c, _ in reversed(spans) if at <= t + 1e-6), None)
+    x = subject_x(shot, media[shot.source], p) if shot and media and shot.source in media else None
+    if x is None:
+        return "center"
+    return "left" if x > 0.56 else "right" if x < 0.44 else "under"
+
+
+def lyric_lines(p: EditPlan, media: dict[str, Media] | None = None) -> list[tuple[float, float, str]]:
+    """The song's lines as they are sung, in the style of lyric edits: each in the empty space beside the person,
+    its words fading in one by one, some stacked a word to a row, some led by one big word in a flowing script."""
+    from .ai.lyrics import shown
+    if not (p.show_lyrics and p.lyrics and p.music):
+        return []
+    clips = [c for c in p.clips if c.enabled]
+    spans = cut_times(p, clips)
+    total = sum(frames_of(c, p.fps) for c in clips) / p.fps
+    font, bold, wide, spacing = LYRIC_FONTS[p.lyric_style]
+    swash, grow = swash_font()
+    colours = LYRIC_COLOURS[p.lyric_color]
+    W, H, tall = p.width, p.height, p.height > p.width
+    base = min(W, H) * (0.09 if tall else 0.1)
+    lines = shown(p.lyrics, p.music.start, total)
+    out = []
+    for i, (s, e, words) in enumerate(lines):
+        side = lyric_side(p, media, spans, (s + e) / 2)
+        texts = [escape(t.upper() if p.lyric_style == "bold" else title_case(t) if p.lyric_style == "elegant" else t)
+                 for _, t in words]
+        last = i == len(lines) - 1
+        kind = "line"
+        if len(words) >= 2 and len(texts[0]) >= 3 and (i % 4 == 3 or (last and len(lines) > 2)):
+            kind = "accent"  # one big word with the rest of the line small under it
+        elif side in ("left", "right") and len(words) <= 5 and i % 2 == 0:
+            kind = "stack"  # a word to a row, down the empty side
+        room = W * (0.42 if side in ("left", "right") else 0.84)
+        colour = colours[i % len(colours)]
+        edge = rf"\bord{base * 0.035:.1f}\3c&H000000&\3a&HA0&\shad0"
+        fade = round(min(350, (e - s) * 250))
+
+        def reveal(k: int, final: str = "&H00&") -> str:
+            if p.lyric_reveal == "line" or k == 0 and words[0][0] <= s + 0.15:
+                return rf"\alpha{final}"
+            d = round((words[k][0] - s) * 1000)
+            return rf"\alpha&HFF&\blur6\t({d},{d + 320},\alpha{final}\blur0.6)"
+
+        if kind == "accent":
+            small = base * 0.6
+            rest = " ".join(texts[1:])
+            big = min(base * 2.7, room / max(1, len(texts[0]) * 0.45))
+            small = min(small, room / max(1, len(rest) * 0.5))
+            body = (rf"{{\fn{swash if p.lyric_style == 'elegant' else font}\b{bold}\fs{big:.0f}\1c{ACCENT[p.lyric_color]}"
+                    rf"{reveal(0, '&H40&')}}}{texts[0]}\N")
+            body += " ".join(rf"{{\fn{SMALL_FONT}\b0\fs{small:.0f}\1c&HFFFFFF&\fsp1{reveal(k)}}}{t}"
+                             for k, t in enumerate(texts[1:], 1))
+            size = big
+        else:
+            rows = [[k] for k in range(len(texts))] if kind == "stack" else [list(range(len(texts)))]
+            if kind == "line" and sum(len(t) + 1 for t in texts) * base * wide > room and len(texts) > 1:
+                cut = min(range(1, len(texts)), key=lambda j: abs(sum(len(t) for t in texts[:j]) - sum(len(t) for t in texts[j:])))
+                rows = [list(range(cut)), list(range(cut, len(texts)))]
+            letters = max(sum(len(texts[k]) + 1 for k in row) for row in rows)
+            size = min(base * (1.08 if kind == "stack" else 1.0), room / max(1, letters * wide + spacing * letters / 30))
+            parts = []
+            for r, row in enumerate(rows):
+                words_in = []
+                for k in row:
+                    t = texts[k]
+                    tag = rf"{{\fn{font}\b{bold}\fs{size:.0f}\fsp{spacing}\1c{colour}{reveal(k)}}}"
+                    if k == 0 and p.lyric_style == "elegant" and len(t) > 1 and "A" <= t[0] <= "Z":  # a flowing capital
+                        tag += rf"{{\fn{swash}\fs{size * grow:.0f}}}{t[0]}{{\fn{font}\fs{size:.0f}}}"
+                        t = t[1:]
+                    words_in.append(tag + t)
+                parts.append(" ".join(words_in))
+            body = r"\N".join(parts)
+        align, x, y = {"left": (4, W * 0.07, H * (0.47 if tall else 0.5)),
+                       "right": (6, W * 0.93, H * (0.47 if tall else 0.5)),
+                       "center": (5, W / 2, H * (0.58 if tall else 0.6)),
+                       "under": (5, W / 2, H * (0.7 if tall else 0.76)),
+                       "bottom": (2, W / 2, H * (0.78 if tall else 0.9))}[side]
+        drift = size * 0.25
+        head = (rf"{{\an{align}\move({x:.0f},{y + drift:.0f},{x:.0f},{y:.0f},0,600){edge}"
+                rf"\fad(0,{fade})\q2}}")
+        out.append((s, e, head + body))
+    return out
+
+
+def write_captions(p: EditPlan, path: Path, media: dict[str, Media] | None = None) -> bool:
     """The captions and titles, as one file for the renderer. False when there is nothing to show."""
     tall = p.height > p.width
     size = caption_px(p)
@@ -394,10 +515,12 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
     lines = caption_lines(p) if p.show_captions and p.captions else []
     titles = title_lines(p)
-    if not lines and not titles:
+    sung = lyric_lines(p, media)
+    if not lines and not titles and not sung:
         return False
     body = "".join(f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in lines)
     body += "".join(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in titles)
+    body += "".join(f"Dialogue: 2,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in sung)
     path.write_text(head + body, encoding="utf-8")
     return True
 
@@ -634,7 +757,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], ["[0:v]null[joined]", "[0:a]anull[sound]"]
         short, preset, crf, audio_rate = QUALITY[quality]
         picture = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
-        if write_captions(p, work / "captions.ass"):  # captions and titles go on after the look, so they keep their colours
+        if write_captions(p, work / "captions.ass", media):  # captions and titles go on after the look, so they keep their colours
             picture.append("ass=captions.ass")
         if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions
             k = short / min(p.width, p.height)

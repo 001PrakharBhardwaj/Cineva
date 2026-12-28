@@ -53,7 +53,7 @@ def test_presets_that_need_a_montage_are_refused_for_a_talking_video():
 
 def test_every_preset_is_listed_for_the_page():
     listed = {p["name"]: p for p in presets.listing()}
-    assert set(listed) == {"travel", "vlog", "birthday", "promo", "highlights", "viral"}
+    assert set(listed) == {"travel", "vlog", "birthday", "promo", "highlights", "viral", "lyric"}
     assert "talking" in listed["vlog"] and "talking" not in listed["travel"]
     for p in listed.values():
         for mode in ("talking", "montage"):

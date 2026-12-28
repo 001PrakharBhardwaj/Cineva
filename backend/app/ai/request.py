@@ -10,7 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..schema import Aspect, CaptionPosition, CaptionSize, CaptionStyle, EditPlan, Look, Options, Pace, Preset, TransitionStyle
+from ..schema import (Aspect, CaptionPosition, CaptionSize, CaptionStyle, EditPlan, Look, LyricColor, LyricPosition,
+                      LyricReveal, LyricStyle, Options, Pace, Preset, TransitionStyle)
 from . import presets
 from .speed import FREEZE
 from .titles import TimedText, add_text, clock, extract, set_title
@@ -36,6 +37,11 @@ class Request(BaseModel):
     slow_motion: bool | None = Field(None, description="Slow motion on the best moments")
     speed_ramps: bool | None = Field(None, description="Shots that rush in and slow down onto the cut")
     shake: bool | None = Field(None, description="Camera shake on the beat, as in viral reels")
+    lyrics: bool | None = Field(None, description="Show the song's lyrics on the video as they are sung")
+    lyric_style: LyricStyle | None = None
+    lyric_color: LyricColor | None = None
+    lyric_position: LyricPosition | None = None
+    lyric_reveal: LyricReveal | None = None
     freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
     speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
     caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
@@ -57,6 +63,7 @@ NUMBER = r"(\d+(?:\.\d+)?|" + "|".join(sorted(map(re.escape, NUMBERS), key=len, 
 
 # Checked in this order; the first that matches is the look. Words that only set brightness come last.
 LOOKS: list[tuple[Look, str]] = [
+    ("neon", r"\bneon\b|night (city )?(look|vibe|colou?rs?)|\bcyberpunk"),
     ("vhs", r"\bvhs\b|camcorder|\b(90s|y2k|retro tape|home video) (look|style|vibe|feel)"),
     ("film", r"film grain|\bgrainy\b|\bgrain\b|vintage|old film|\b(retro|analog(ue)?|35 ?mm|kodak|film camera) (look|style|vibe|feel|film)?"),
     ("teal_orange", r"teal (and|&|n) orange|orange (and|&|n) teal|blockbuster (look|colou?rs?|grade)|hollywood (look|colou?rs?|grade)"),
@@ -212,6 +219,7 @@ def speeds(t: str, r: Request, no: str) -> None:
                r"(background |wind |room |fan |traffic )?(noise|hiss|hum|buzz(ing)?|static)\b|\bnoise (removal|reduction|"
                r"cancel\w*)|\bclean(er)? (up )?(the )?(sound|audio|voice)|\bdenois|\bcrisp(er)? (audio|sound|voice)"):
         r.clean_sound = True
+    lyric_words(t, r)
     shaking = r"(camera |screen |beat |zoom )?shak(e|es|ing)\b(?!n)( effects?| on the beats?)?"
     if said(t, not_ + shaking + r"( effects?)|\b(no|without|stop the) (camera |screen |beat )shak"):
         r.shake = False
@@ -223,6 +231,35 @@ def speeds(t: str, r: Request, no: str) -> None:
         r.steady = False
     elif said(t, r"\bstabili[sz]|\bsteady|\bsteadier|\bless shaky|\b(fix|remove|reduce|smooth( out)?)( the)? (camera )?shak"):
         r.steady = True
+
+
+def lyric_words(t: str, r: Request) -> None:
+    """Lyrics on the video, and how they look."""
+    if not said(t, r"\blyric"):
+        return
+    if said(t, r"\b(no|without|remove|drop|hide|turn off|take out|lose|don't (show|add|want))( the| any)?( song'?s?)? lyrics"):
+        r.lyrics = False
+        return
+    r.lyrics = True
+    for colour, pattern in [("mix", r"\b(white|pink) (and|&|n) (white|pink)\b"), ("pink", r"\bpink|\bmagenta|\brose"), ("gold", r"\bgold|\byellow"),
+                            ("blue", r"\bblue|\bcyan"), ("white", r"\bwhite\b"), ("mix", r"\b(mix|mixed|both colou?rs)")]:
+        if said(t, pattern):
+            r.lyric_color = colour
+            break
+    for where, pattern in [("left", r"\bleft\b"), ("right", r"\bright\b(?! (now|away))"), ("bottom", r"\bbottom|\bbelow\b"),
+                           ("center", r"\b(middle|cent(er|re)d?)\b"), ("auto", r"\bbeside|\bnext to|\bempty (space|side)|\bautomatic")]:
+        if said(t, pattern):
+            r.lyric_position = where
+            break
+    for style, pattern in [("elegant", r"\b(elegant|fancy|classy|serif|script|aesthetic)\b"), ("bold", r"\b(bold|big|strong|loud|caps)\b"),
+                           ("minimal", r"\b(minimal|simple|thin|clean|plain)\b")]:
+        if said(t, pattern):
+            r.lyric_style = style
+            break
+    if said(t, r"\b(whole|full|entire) lines?\b|\bline by line|\ba line at a time"):
+        r.lyric_reveal = "line"
+    elif said(t, r"\bword[\s-]by[\s-]word|\bone word at a time|\bas (they are|it is|they're) sung"):
+        r.lyric_reveal = "word"
 
 
 def transitions(t: str) -> TransitionStyle | None:
@@ -275,7 +312,8 @@ def apply(r: Request, o: Options) -> Options:
                                  "beat_zooms": r.beat_zooms, "slow_motion": r.slow_motion,
                                  "speed_ramps": r.speed_ramps, "caption_style": r.caption_style,
                                  "sound_effects": r.sound_effects, "clean_sound": r.clean_sound,
-                                 "steady": r.steady, "shake": r.shake}.items()
+                                 "steady": r.steady, "shake": r.shake, "lyrics": r.lyrics,
+                                 "lyric_style": r.lyric_style, "lyric_color": r.lyric_color}.items()
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
@@ -303,6 +341,10 @@ def finish(plan: EditPlan, r: Request) -> EditPlan:
     on = [c for c in plan.clips if c.enabled]
     if r.freeze_end and on:
         on[-1].hold = FREEZE
+    if r.lyric_position:
+        plan.lyric_position = r.lyric_position
+    if r.lyric_reveal:
+        plan.lyric_reveal = r.lyric_reveal
     if r.speed and r.speed != 1:
         for c in plan.clips:
             c.speed, c.speed_to = r.speed, None
@@ -335,7 +377,10 @@ def fit(r: Request, mode: Literal["talking", "montage"], length: bool = True) ->
             r.unsupported.append("sound effects in a talking video (they go on moving transitions, which it has none of)")
         if r.shake:
             r.unsupported.append("camera shake in a talking video (it goes on the beat of a montage's music)")
+        if r.lyrics:
+            r.unsupported.append("song lyrics in a talking video (make a montage with a song: a lyric edit)")
         r.slow_motion = r.speed_ramps = r.sound_effects = r.shake = None
+        r.lyrics = r.lyric_style = r.lyric_color = r.lyric_position = r.lyric_reveal = None
         if r.open_with_best:
             r.unsupported.append("moving the best moment of a talking video to the start")
         if r.keep_sound is False:
@@ -381,6 +426,10 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append("speed ramps" if r.speed_ramps else "no speed ramps")
     if r.shake is not None:
         parts.append("camera shake on the beat" if r.shake else "no camera shake")
+    if r.lyrics is not None:
+        parts.append(("the song's lyrics" + (f" in {r.lyric_color}" if r.lyric_color and r.lyric_color != "mix" else "")
+                      + (f" on the {r.lyric_position}" if r.lyric_position in ("left", "right") else ""))
+                     if r.lyrics else "no lyrics")
     if r.freeze_end:
         parts.append("a freeze frame at the end")
     if r.speed:

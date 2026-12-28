@@ -9,7 +9,8 @@ from pathlib import Path
 
 from . import config, db, ffmpeg, media, saved, speech, style
 from .ai import Analysis, choose_provider
-from .ai.montage import Song
+from .ai import lyrics as lyr
+from .ai.montage import Song, wants_lyrics
 from .ai.request import Request, apply, describe, finish, fit
 from .ai.revise import Context, revise, size_for
 from .ai import presets
@@ -179,6 +180,10 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
     plan.sound_effects = bool(o.sound_effects if o.sound_effects is not None
                               else not talking and plan.transitions in ("dynamic", "viral") and plan.music is not None)
     plan.shake = bool(o.shake) and not talking
+    if o.lyric_style:
+        plan.lyric_style = o.lyric_style
+    if o.lyric_color:
+        plan.lyric_color = o.lyric_color
     if talking and o.steady:
         for c in plan.clips:
             c.steady = True
@@ -229,6 +234,7 @@ def _run(id: str, plan_first: bool) -> None:
                 provider = choose_provider()
                 o, st = study(folder, o, stage)
                 o, request = read(o, provider, stage)
+                listen(folder, song, o, stage)
                 keep(id, folder, o, items, song)
                 stage("Planning the edit", 0.52)
                 plan = provider.create_montage_plan(items, song, o)
@@ -261,6 +267,17 @@ def _run(id: str, plan_first: bool) -> None:
             make(id, plan, number, folder, all_media, timings, t)
     except Exception as e:
         failed(id, e)
+
+
+def listen(folder: Path, song: Song | None, o: Options, stage) -> None:
+    """For a lyric edit: hear the song's lyrics, and time them (or the pasted ones) to the singing."""
+    if not song or song.heard or not wants_lyrics(o):
+        return
+    stage("Listening to the lyrics", 0.51)
+    song.lyrics, _ = lyr.find(folder / song.source, folder / "analysis", o.language, o.lyrics_text, o.length,
+                              song.media.duration, lambda f: stage("Listening to the lyrics", 0.51))
+    song.heard = True
+    shutil.rmtree(folder / "analysis", ignore_errors=True)
 
 
 def keep(id: str, folder: Path, o: Options, items: list[Analysis], song: Song | None) -> None:

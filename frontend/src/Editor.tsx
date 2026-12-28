@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
-  api, CAPTION_STYLES, DEMO, media, LETTERING, LOOKS, TRANSITIONS, seconds, size, type Caption, type CaptionStyle, type Clip, type ExportFile,
+  api, CAPTION_STYLES, DEMO, media, LETTERING, LOOKS, LYRIC_COLORS, LYRIC_POSITIONS, LYRIC_STYLES, TRANSITIONS, seconds, size,
+  type Caption, type CaptionStyle, type Clip, type ExportFile, type Lyric,
   type Look, type Plan, type Project, type Quality, type SavedPlan, type Shape, type Title, type TitleStyle, type TransitionStyle,
 } from './api'
 import { clock, Group, Icon, Segmented, Switch } from './ui'
@@ -21,10 +22,71 @@ const LOOK_CSS: Record<Look, string> = {
   moody: 'brightness(.82) contrast(1.18) saturate(.72)', black_and_white: 'grayscale(1) contrast(1.15)', vivid: 'saturate(1.45) contrast(1.06)',
   film: 'sepia(.3) contrast(.92) brightness(1.04) saturate(.85)', vhs: 'saturate(1.4) contrast(.9) blur(.6px) brightness(1.05)',
   teal_orange: 'contrast(1.1) saturate(1.15) hue-rotate(-8deg) sepia(.15)',
+  neon: 'contrast(1.15) saturate(1.3) brightness(.9) hue-rotate(-12deg)',
+}
+
+/** The song's lines in the video: shown or not, their lettering, colour and place, and each line's words. */
+function Lyrics({ plan, setPlan, length }: { plan: Plan; setPlan: (p: Plan) => void; length: number }) {
+  const start = plan.music?.start ?? 0
+  const inside = plan.lyrics.filter((l) => l.words[l.words.length - 1].end > start && l.words[0].start < start + length)
+  const text = (l: Lyric) => l.words.map((w) => w.text).join(' ')
+  const change = (l: Lyric, value: string) =>
+    setPlan({ ...plan, lyrics: plan.lyrics.map((x) => (x.id === l.id ? reword(l, value) : x)) })
+  if (!plan.lyrics.length) {
+    return (
+      <Group title="Lyrics" icon="music">
+        <p className="hint">This video was made without the song’s lyrics. To have them, make a new montage with this song and
+          choose Lyric edit (pasting the lyrics gives the best result).</p>
+      </Group>
+    )
+  }
+  return (
+    <Group title="Lyrics" icon="music">
+      <Switch label="Show the lyrics" hint="Word by word as they are sung" checked={plan.show_lyrics}
+        onChange={(v) => setPlan({ ...plan, show_lyrics: v })} />
+      {plan.show_lyrics && (
+        <>
+          <span className="field-label">Lettering</span>
+          <Segmented label="Lyric lettering" value={plan.lyric_style} options={LYRIC_STYLES}
+            onChange={(v) => setPlan({ ...plan, lyric_style: v })} />
+          <span className="field-label">Colour</span>
+          <div className="colour-dots" role="radiogroup" aria-label="Lyric colour">
+            {LYRIC_COLORS.map(([v, name, css]) => (
+              <button key={v} type="button" role="radio" aria-checked={plan.lyric_color === v} title={name} aria-label={name}
+                style={{ background: css }} onClick={() => setPlan({ ...plan, lyric_color: v })} />
+            ))}
+          </div>
+          <span className="field-label">Place</span>
+          <select aria-label="Where the lyrics go" value={plan.lyric_position}
+            onChange={(e) => setPlan({ ...plan, lyric_position: e.target.value as Plan['lyric_position'] })}>
+            {LYRIC_POSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+          </select>
+          <span className="field-label">They appear</span>
+          <Segmented label="How lyrics appear" value={plan.lyric_reveal} options={[['word', 'Word by word'], ['line', 'A line at a time']]}
+            onChange={(v) => setPlan({ ...plan, lyric_reveal: v })} />
+          <span className="field-label">Lines in this video</span>
+          <ol className="lyric-lines">
+            {inside.map((l) => (
+              <li key={l.id + text(l)}>
+                <span className="muted">{clock(Math.max(0, l.words[0].start - start))}</span>
+                <input className="caption" defaultValue={text(l)} aria-label="Lyric line" maxLength={200}
+                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                  onBlur={(e) => {
+                    if (!e.target.value.trim()) e.target.value = text(l)
+                    else if (e.target.value.trim() !== text(l)) change(l, e.target.value)
+                  }} />
+              </li>
+            ))}
+          </ol>
+          {!inside.length && <p className="hint">No line of the song is sung in this part of it.</p>}
+        </>
+      )}
+    </Group>
+  )
 }
 
 /** Put new words on an old caption, sharing its time out when the word count changes. */
-function reword(c: Caption, value: string): Caption {
+function reword<T extends { words: Caption['words'] }>(c: T, value: string): T {
   const next = value.trim().split(/\s+/)
   if (next.length === c.words.length) return { ...c, words: c.words.map((w, i) => ({ ...w, text: next[i] })) }
   const start = c.words[0].start
@@ -208,6 +270,30 @@ const TITLE_FONT = { bold: '"Arial Black", sans-serif', elegant: 'Georgia, serif
 
 /** The website demo's player. It has no footage: a plain screen stands in for the video, and the captions and titles
  *  show on it in time as the playhead moves, so the controls can be tried. */
+/** The demo's picture of the lyric being sung: its words appear as they are reached. */
+function DemoLyric({ plan, now, side }: { plan: Plan; now: number; side: string }) {
+  const t = now + (plan.music?.start ?? 0)
+  const i = plan.lyrics.findIndex((l, k) => {
+    const next = plan.lyrics[k + 1]
+    return l.words[0].start - 0.12 <= t && t < Math.min(l.words[l.words.length - 1].end + 0.9, next ? next.words[0].start - 0.15 : Infinity)
+  })
+  if (i < 0) return null
+  const line = plan.lyrics[i]
+  const where = plan.lyric_position === 'auto' ? side : plan.lyric_position
+  const colours: Record<string, string[]> = { mix: ['#fff', '#ff6ec8'], white: ['#fff'], pink: ['#ff6ec8'], gold: ['#f5c86b'], blue: ['#7fd2ff'] }
+  const list = colours[plan.lyric_color]
+  const font = plan.lyric_style === 'bold' ? '"Arial Black", sans-serif' : plan.lyric_style === 'minimal' ? '"Segoe UI Light", sans-serif' : 'Georgia, serif'
+  return (
+    <p className={`demo-lyric ${where}`} style={{ color: list[i % list.length], fontFamily: font }}>
+      {line.words.map((w, k) => (
+        <span key={k} className={plan.lyric_reveal === 'line' || w.start <= t ? 'on' : ''}>
+          {plan.lyric_style === 'bold' ? w.text.toUpperCase() : w.text}{' '}
+        </span>
+      ))}
+    </p>
+  )
+}
+
 function DemoPlayer({ plan, parts, now, setNow, original, name, label }: {
   plan: Plan; parts: Span[]; now: number; setNow: Dispatch<SetStateAction<number>>; original: Original | null; name: string
   label: (c: Clip) => string
@@ -266,6 +352,7 @@ function DemoPlayer({ plan, parts, now, setNow, original, name, label }: {
           </div>
         ))}
         {caption}
+        {plan.show_lyrics && plan.music && <DemoLyric plan={plan} now={now} side={c ? (c.focus_x > 0.56 ? 'left' : c.focus_x < 0.44 ? 'right' : 'center') : 'center'} />}
         {c && c.speed !== 1 && <span className="demo-speed">{c.speed_to ? 'Speed ramp' : c.speed < 1 ? 'Slow motion' : `${c.speed}×`}</span>}
       </div>
       <div className="demo-controls">
@@ -717,6 +804,7 @@ export function Editor({ project, refresh, close }: Props) {
 
               {tab === 'text' && (
                 <>
+                  {montage && plan.music && <Lyrics plan={plan} setPlan={setPlan} length={kept} />}
                   {!montage && (
                     <Group title="Captions" icon="text">
                       <Switch label="Show captions" checked={plan.show_captions} onChange={(v) => setPlan({ ...plan, show_captions: v })} />

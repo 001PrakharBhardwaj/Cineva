@@ -4,7 +4,7 @@ import type {
   Caption, Clip, ExportFile, Options, Plan, PresetInfo, Project, ProjectFile, Quality, SavedPlan, Settings, Shape, System, Title,
 } from './api'
 
-const PRESETS: PresetInfo[] = [{"name": "travel", "title": "Travel", "blurb": "Scenery first: steady, sharp shots, slow motion, smooth dissolves and vivid colour.", "lettering": "elegant", "hints": {"title": "Goa 2026", "subtitle": "A family trip"}, "montage": {"pace": "normal", "transitions": "smooth", "look": "vivid", "beat_zooms": false, "open_with_best": true, "length": 30, "slow_motion": true, "steady": true}}, {"name": "vlog", "title": "Vlog", "blurb": "People talking: quick pace, big pop-up captions, clean sound.", "lettering": "bold", "hints": {"title": "Day 1 in Goa", "end_text": "See you tomorrow!"}, "talking": {"pace": "fast", "captions": true, "caption_size": "large", "zooms": true, "remove_fillers": true, "transitions": "between", "caption_style": "pop", "clean_sound": true}, "montage": {"pace": "normal", "transitions": "dynamic", "keep_sound": true, "beat_zooms": false, "length": 45}}, {"name": "birthday", "title": "Birthday or party", "blurb": "Faces and smiles first, warm colour, soft dissolves, zooms on the beat.", "lettering": "elegant", "hints": {"title": "Happy birthday, Riya!", "subtitle": "21 today"}, "montage": {"pace": "normal", "transitions": "smooth", "look": "warm", "beat_zooms": true, "open_with_best": true, "keep_sound": true, "length": 45, "slow_motion": true}}, {"name": "promo", "title": "Promo or ad", "blurb": "Short and punchy: fast cuts, speed ramps, whooshes, bright colour, best shots first and last.", "lettering": "bold", "hints": {"title": "Cafe Lila", "end_text": "Open daily, 8am to 10pm"}, "montage": {"pace": "fast", "transitions": "dynamic", "look": "bright", "beat_zooms": true, "open_with_best": true, "keep_sound": false, "length": 15, "speed_ramps": true, "sound_effects": true}}, {"name": "highlights", "title": "Highlights", "blurb": "Sport or action: slow motion, speed ramps and whooshes, best moments first and last.", "lettering": "bold", "hints": {"title": "Season highlights"}, "montage": {"pace": "fast", "transitions": "dynamic", "look": "cinematic", "beat_zooms": true, "open_with_best": true, "length": 30, "slow_motion": true, "speed_ramps": true, "sound_effects": true}}, {"name": "viral", "title": "Viral reel", "blurb": "The trending reel edit: the best moment first as a hook, hard cuts on the beat, velocity ramps, camera shake, white flashes and glitches, punchy colour.", "lettering": "bold", "hints": {"title": "Wait for it…"}, "talking": {"pace": "fast", "captions": true, "caption_size": "large", "zooms": true, "remove_fillers": true, "transitions": "none", "caption_style": "word", "clean_sound": true}, "montage": {"pace": "fast", "transitions": "viral", "look": "vivid", "beat_zooms": true, "open_with_best": true, "keep_sound": false, "length": 15, "slow_motion": true, "speed_ramps": true, "sound_effects": true, "shake": true}}]
+const PRESETS: PresetInfo[] = [{"name": "travel", "title": "Travel", "blurb": "Scenery first: steady, sharp shots, slow motion, smooth dissolves and vivid colour.", "lettering": "elegant", "hints": {"title": "Goa 2026", "subtitle": "A family trip"}, "montage": {"pace": "normal", "transitions": "smooth", "look": "vivid", "beat_zooms": false, "open_with_best": true, "length": 30, "slow_motion": true, "steady": true}}, {"name": "vlog", "title": "Vlog", "blurb": "People talking: quick pace, big pop-up captions, clean sound.", "lettering": "bold", "hints": {"title": "Day 1 in Goa", "end_text": "See you tomorrow!"}, "talking": {"pace": "fast", "captions": true, "caption_size": "large", "zooms": true, "remove_fillers": true, "transitions": "between", "caption_style": "pop", "clean_sound": true}, "montage": {"pace": "normal", "transitions": "dynamic", "keep_sound": true, "beat_zooms": false, "length": 45}}, {"name": "birthday", "title": "Birthday or party", "blurb": "Faces and smiles first, warm colour, soft dissolves, zooms on the beat.", "lettering": "elegant", "hints": {"title": "Happy birthday, Riya!", "subtitle": "21 today"}, "montage": {"pace": "normal", "transitions": "smooth", "look": "warm", "beat_zooms": true, "open_with_best": true, "keep_sound": true, "length": 45, "slow_motion": true}}, {"name": "promo", "title": "Promo or ad", "blurb": "Short and punchy: fast cuts, speed ramps, whooshes, bright colour, best shots first and last.", "lettering": "bold", "hints": {"title": "Cafe Lila", "end_text": "Open daily, 8am to 10pm"}, "montage": {"pace": "fast", "transitions": "dynamic", "look": "bright", "beat_zooms": true, "open_with_best": true, "keep_sound": false, "length": 15, "speed_ramps": true, "sound_effects": true}}, {"name": "highlights", "title": "Highlights", "blurb": "Sport or action: slow motion, speed ramps and whooshes, best moments first and last.", "lettering": "bold", "hints": {"title": "Season highlights"}, "montage": {"pace": "fast", "transitions": "dynamic", "look": "cinematic", "beat_zooms": true, "open_with_best": true, "length": 30, "slow_motion": true, "speed_ramps": true, "sound_effects": true}}, {"name": "viral", "title": "Viral reel", "blurb": "The trending reel edit: the best moment first as a hook, hard cuts on the beat, velocity ramps, camera shake, white flashes and glitches, punchy colour.", "lettering": "bold", "hints": {"title": "Wait for it…"}, "talking": {"pace": "fast", "captions": true, "caption_size": "large", "zooms": true, "remove_fillers": true, "transitions": "none", "caption_style": "word", "clean_sound": true}, "montage": {"pace": "fast", "transitions": "viral", "look": "vivid", "beat_zooms": true, "open_with_best": true, "keep_sound": false, "length": 15, "slow_motion": true, "speed_ramps": true, "sound_effects": true, "shake": true}}, {"name": "lyric", "title": "Lyric edit", "blurb": "The song's words appear as they are sung, word by word, in elegant lettering beside you; a new shot comes with every line. Paste the lyrics for exact words.", "lettering": "elegant", "hints": {"title": "Night rides"}, "montage": {"pace": "normal", "transitions": "none", "look": "cinematic", "beat_zooms": false, "open_with_best": false, "keep_sound": false, "length": 20, "slow_motion": false, "speed_ramps": false, "steady": false, "sound_effects": false, "lyrics": true}}]
 
 // ---- pictures: the demo has no footage, so every picture is a plain tile in Cineva's colours
 
@@ -37,7 +37,8 @@ const title = (id: string, kind: Title['kind'], text: string, more: Partial<Titl
 const base = (more: Partial<Plan>): Plan => ({
   version: 1, width: 1080, height: 1920, fps: 30, show_captions: false, clips: [], captions: [], music: null, look: 'none',
   caption_size: 'medium', caption_position: 'bottom', planned_by: 'rules', notes: [], transitions: 'dynamic', beat_zooms: true,
-  titles: [], title_style: 'bold', caption_style: 'line', clean_sound: false, duck: true, sound_effects: false, shake: false, ...more,
+  titles: [], title_style: 'bold', caption_style: 'line', clean_sound: false, duck: true, sound_effects: false, shake: false,
+  lyrics: [], show_lyrics: false, lyric_style: 'elegant', lyric_color: 'mix', lyric_position: 'auto', lyric_reveal: 'word', ...more,
 })
 
 function goaPlan(): Plan {
@@ -102,6 +103,29 @@ function vlogPlan(): Plan {
   })
 }
 
+// Lines written for the demo (not from any real song), and where each starts in the song.
+const SUNG: [string, number][] = [['Raat ki roshni mein', 0.4], ['Hum chalte rahe', 2.3], ['Sheher ki galiyon se', 4.4],
+  ['Dil ki dhadkan tak', 6.6], ['Yeh lamha hamara', 8.8], ['Kabhi na ruke', 11.0]]
+
+function lyricPlan(): Plan {
+  const lyrics = SUNG.map(([text, start], i) => ({
+    id: `l${i + 1}`, words: text.split(' ').map((w, j) => ({ text: w, start: +(start + j * 0.42).toFixed(2), end: +(start + j * 0.42 + 0.38).toFixed(2) })),
+  }))
+  const cuts = [...SUNG.map(([, s]) => Math.max(0, s - 0.4)), 13.4]
+  const files = ['01_ride.mp4', '02_signal.mp4', '03_bridge.mp4', '04_friends.mp4', '05_lights.mp4', '06_home.mp4']
+  const clips = files.map((f, i) => clip(`c${i + 1}`, f, 2, 2 + cuts[i + 1] - cuts[i], {
+    volume: 0, zoom: i % 2 ? { start: 1, end: 1 } : { start: 1, end: 1.08 }, focus_x: [0.7, 0.3, 0.5, 0.72, 0.28, 0.5][i],
+    fade_in: i === 0, fade_out: i === files.length - 1,
+  }))
+  return base({
+    width: 1920, height: 1080, clips, look: 'cinematic', transitions: 'none', beat_zooms: false, title_style: 'elegant',
+    music: { source: 'music.mp3', start: 0, volume: 1, beats: Array.from({ length: 40 }, (_, i) => i * 0.55) },
+    lyrics, show_lyrics: true,
+    notes: ['From your request: a lyric edit video, about 15 seconds, normal pace, cinematic look, straight cuts, the song\'s lyrics.',
+      "The song's lyrics appear as they are sung, and the shots change with its lines."],
+  })
+}
+
 type Version = { number: number; plan: Plan; label: string | null; created: string }
 type Entry = { project: Project; versions: Version[]; exports: ExportFile[]; template: () => Plan }
 
@@ -134,6 +158,17 @@ const KINDS: Entry[] = [
     exports: [{ file: 'export-16-9-small.mp4', shape: '16:9', quality: 'small', bytes: 9_400_000 }], template: goaPlan,
   },
 ]
+const LYRIC_KIND: Entry = {
+  project: {
+    id: 'demo-lyric', name: 'Night ride lyric edit', status: 'ready', stage: 'Ready', progress: 1, error: null, rendered: 1,
+    footage: 64.0, source: '01_ride.mp4', reply: null, originals_deleted: 0,
+    files: ['01_ride.mp4', '02_signal.mp4', '03_bridge.mp4', '04_friends.mp4', '05_lights.mp4', '06_home.mp4']
+      .map((file): ProjectFile => ({ file, name: file.slice(3), kind: 'video' }))
+      .concat([{ file: 'music.mp3', name: 'night-song.mp3', kind: 'music' }]),
+    options: { mode: 'montage', preset: 'lyric' },
+  },
+  versions: [], exports: [], template: lyricPlan,
+}
 const store: Entry[] = []
 let settings = { keep_days: 30 }
 let made = 0
@@ -165,11 +200,18 @@ const MAKING: [string, number][] = [['Copying the files', 0.04], ['Looking at fi
 
 function start(files: File[], o: Options): Promise<Project> {
   const montage = o.mode === 'montage'
-  const from = KINDS.find((x) => x.project.id === (montage ? 'demo-goa' : 'demo-vlog'))!
+  const sung = montage && (o.lyrics ?? o.preset === 'lyric')
+  const from = sung ? LYRIC_KIND : KINDS.find((x) => x.project.id === (montage ? 'demo-goa' : 'demo-vlog'))!
   const id = `demo-new-${++made}`
   const name = o.title?.trim() || files[0]?.name.replace(/\.[^.]+$/, '') || 'New video'
   const plan = from.template()
   if (o.look) plan.look = o.look
+  if (sung && o.lyrics_text?.trim()) {  // the visitor's own lines, spread over the song
+    const lines = o.lyrics_text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12)
+    plan.lyrics = lines.map((text, i) => ({
+      id: `l${i + 1}`, words: text.split(/\s+/).map((w, j) => ({ text: w, start: +(0.4 + i * 2.2 + j * 0.4).toFixed(2), end: +(0.4 + i * 2.2 + j * 0.4 + 0.36).toFixed(2) })),
+    }))
+  }
   const e: Entry = {
     project: { ...copy(from.project), id, name: files.length > 1 && !o.title ? `${name} + ${files.length - 1} more` : name, rendered: null,
       reply: null, options: copy(o), stage: 'Copying the files', progress: 0 },

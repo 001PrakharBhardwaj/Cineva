@@ -24,6 +24,10 @@ export type Options = {
   clean_sound?: boolean | null
   sound_effects?: boolean | null
   shake?: boolean | null
+  lyrics?: boolean | null
+  lyrics_text?: string | null
+  lyric_style?: LyricStyle | null
+  lyric_color?: LyricColor | null
   title?: string | null
   subtitle?: string | null
   end_text?: string | null
@@ -39,11 +43,11 @@ export type Title = {
   id: string; kind: 'opening' | 'ending' | 'text'; text: string; sub: string | null
   clip: string | null; offset: number; seconds: number; position: 'bottom' | 'middle' | 'top'
 }
-export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights' | 'viral'
+export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights' | 'viral' | 'lyric'
 /** What a preset chooses for one kind of video. */
 export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
   'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers' | 'caption_style' | 'slow_motion' |
-  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects' | 'shake'>>
+  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects' | 'shake' | 'lyrics'>>
 export type PresetInfo = {
   name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices
   lettering: TitleStyle; hints: { title?: string; subtitle?: string; end_text?: string }
@@ -54,10 +58,10 @@ export type TransitionStyle = 'auto' | 'none' | 'between' | 'smooth' | 'dynamic'
 export const TRANSITIONS: [TransitionStyle, string][] = [['none', 'Straight cuts'], ['smooth', 'Smooth dissolves'],
   ['dynamic', 'Lively mix'], ['between', 'Dissolves between files only'], ['fade_black', 'Fade through black'], ['slide', 'Slides'], ['zoom', 'Zooms'], ['whip', 'Whips'],
   ['viral', 'Viral: flashes and glitches on the beat'], ['flash', 'White flashes'], ['glitch', 'Glitches']]
-export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid' | 'film' | 'vhs' | 'teal_orange'
+export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid' | 'film' | 'vhs' | 'teal_orange' | 'neon'
 export const LOOKS: [Look, string][] = [['none', 'As filmed'], ['warm', 'Warm'], ['cool', 'Cool'], ['cinematic', 'Cinematic'],
   ['bright', 'Bright'], ['moody', 'Dark and moody'], ['black_and_white', 'Black and white'], ['vivid', 'Vivid'],
-  ['film', 'Vintage film'], ['vhs', 'VHS tape'], ['teal_orange', 'Teal and orange']]
+  ['film', 'Vintage film'], ['vhs', 'VHS tape'], ['teal_orange', 'Teal and orange'], ['neon', 'Neon night']]
 export type ProjectFile = { file: string; name: string; kind: 'video' | 'photo' | 'music' }
 export type Project = {
   id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
@@ -85,6 +89,16 @@ export const seconds = (c: Clip) => played(c) + c.hold
 export type Music = { source: string; start: number; volume: number; beats: number[] }
 export type Word = { text: string; start: number; end: number }
 export type Caption = { id: string; source: string; words: Word[]; highlight: boolean }
+/** One sung line of the song; its times are seconds of the song. */
+export type Lyric = { id: string; words: Word[] }
+export type LyricStyle = 'elegant' | 'bold' | 'minimal'
+export type LyricColor = 'mix' | 'white' | 'pink' | 'gold' | 'blue'
+export type LyricPosition = 'auto' | 'left' | 'right' | 'center' | 'bottom'
+export const LYRIC_STYLES: [LyricStyle, string][] = [['elegant', 'Elegant'], ['bold', 'Bold'], ['minimal', 'Minimal']]
+export const LYRIC_COLORS: [LyricColor, string, string][] = [['mix', 'White and pink', 'linear-gradient(135deg,#fff 50%,#ff6ec8 50%)'],
+  ['white', 'White', '#fff'], ['pink', 'Pink', '#ff6ec8'], ['gold', 'Gold', '#f5c86b'], ['blue', 'Blue', '#7fd2ff']]
+export const LYRIC_POSITIONS: [LyricPosition, string][] = [['auto', 'Beside the person'], ['left', 'Left'], ['right', 'Right'],
+  ['center', 'Middle'], ['bottom', 'Bottom']]
 export type Plan = {
   version: 1; width: number; height: number; fps: number; show_captions: boolean
   clips: Clip[]; captions: Caption[]; music: Music | null; look: Look
@@ -92,6 +106,8 @@ export type Plan = {
   transitions: TransitionStyle; beat_zooms: boolean; titles: Title[]; title_style: TitleStyle
   caption_style: CaptionStyle; clean_sound: boolean; duck: boolean; sound_effects: boolean
   shake: boolean
+  lyrics: Lyric[]; show_lyrics: boolean; lyric_style: LyricStyle; lyric_color: LyricColor
+  lyric_position: LyricPosition; lyric_reveal: 'word' | 'line'
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {

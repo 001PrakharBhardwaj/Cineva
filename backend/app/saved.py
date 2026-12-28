@@ -8,7 +8,7 @@ from pathlib import Path
 from .ai.base import Analysis
 from .ai.montage import Song
 from .media import FrameInfo
-from .schema import Media, Word
+from .schema import Lyric, Media, Word
 
 FILE = "analysis.json"
 
@@ -25,7 +25,8 @@ def _analysis(a: Analysis) -> dict:
 
 def save(folder: Path, items: list[Analysis], song: Song | None) -> None:
     data = {"version": 1, "items": [_analysis(a) for a in items],
-            "song": {"source": song.source, "media": song.media.model_dump(), "beats": song.beats} if song else None}
+            "song": {"source": song.source, "media": song.media.model_dump(), "beats": song.beats,
+                     "lyrics": [x.model_dump() for x in song.lyrics], "heard": song.heard} if song else None}
     (folder / FILE).write_text(json.dumps(data, separators=(",", ":"), default=float), encoding="utf-8")
 
 
@@ -42,7 +43,8 @@ def load(folder: Path) -> tuple[list[Analysis], Song | None] | None:
                           frames=[FrameInfo(f[0], tuple(f[1]) if f[1] else None, *f[2:]) for f in a["frames"]])
                  for a in data["items"]]
         s = data["song"]
-        song = Song(s["source"], Media.model_validate(s["media"]), s["beats"]) if s else None
+        song = Song(s["source"], Media.model_validate(s["media"]), s["beats"],
+                    [Lyric.model_validate(x) for x in s.get("lyrics", [])], s.get("heard", False)) if s else None
         return items, song
     except (ValueError, KeyError, TypeError):
         return None

@@ -11,7 +11,7 @@ Aspect = Literal["9:16", "16:9", "1:1", "original"]
 Pace = Literal["relaxed", "normal", "fast"]
 # Colour treatments the renderer knows. "none" leaves the picture as it was filmed.
 Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid", "film", "vhs",
-               "teal_orange"]
+               "teal_orange", "neon"]
 CaptionSize = Literal["small", "medium", "large"]
 CaptionPosition = Literal["bottom", "middle", "top"]
 # "line" shows the sentence with the spoken word lit up; "pop" shows a few words at a time, big, popping in as
@@ -27,7 +27,13 @@ TitleStyle = Literal["bold", "elegant", "minimal"]  # the lettering of titles
 TransitionStyle = Literal["auto", "none", "between", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip", "flash",
                           "glitch", "viral"]
 # Ready-made kinds of video. A preset fills the form's choices and changes which moments are judged best.
-Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights", "viral"]
+Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights", "viral", "lyric"]
+# Lyrics of the song on the picture, in a montage: their lettering, colour, where they sit, and how they appear.
+# "mix" colours the lines white and pink in turn; "auto" puts each line in the empty space beside the person.
+LyricStyle = Literal["elegant", "bold", "minimal"]
+LyricColor = Literal["mix", "white", "pink", "gold", "blue"]
+LyricPosition = Literal["auto", "left", "right", "center", "bottom"]
+LyricReveal = Literal["word", "line"]
 
 
 class Strict(BaseModel):
@@ -60,6 +66,10 @@ class Options(Strict):
     clean_sound: bool | None = None  # take out hiss and hum; None does it for talking videos
     sound_effects: bool | None = None  # whooshes on transitions; None adds them to lively montages
     shake: bool | None = None  # montage: the camera jolts on the beat; None lets the preset choose
+    lyrics: bool | None = None  # montage: find the song's lyrics, show them as sung and cut on their lines
+    lyrics_text: str | None = Field(None, max_length=6000)  # the lyrics as the user wrote them, for their spelling
+    lyric_style: LyricStyle | None = None
+    lyric_color: LyricColor | None = None
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
@@ -156,6 +166,13 @@ class Title(Strict):
     position: CaptionPosition = "middle"
 
 
+class Lyric(Strict):
+    """One sung line of the song. Times are seconds of the SONG, so the line stays with its words when the video
+    starts at another point of the song."""
+    id: str
+    words: list[Word] = Field(min_length=1, max_length=40)
+
+
 class Music(Strict):
     source: str
     start: float = Field(0, ge=0)  # where in the song the video begins
@@ -189,6 +206,12 @@ class EditPlan(Strict):
     duck: bool = True  # music goes quieter while someone speaks
     sound_effects: bool = False  # whooshes on transitions and speed ramps
     shake: bool = False  # the picture jolts on beat cuts and beat zooms, as in viral reels
+    lyrics: list[Lyric] = Field([], max_length=600)  # the whole song's lines; those in the video are shown
+    show_lyrics: bool = False
+    lyric_style: LyricStyle = "elegant"
+    lyric_color: LyricColor = "mix"
+    lyric_position: LyricPosition = "auto"
+    lyric_reveal: LyricReveal = "word"
     transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
     beat_zooms: bool = False
     titles: list[Title] = Field([], max_length=20)

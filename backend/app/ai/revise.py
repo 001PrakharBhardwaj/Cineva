@@ -228,6 +228,12 @@ def read_settings(c: str, rev: Revision) -> bool:
                 or rev.settings.texts or rev.settings.unsupported):
             rev.unread.append(c)
         return True
+    if said(c, r"\blyric"):
+        r = plain_request(c)
+        if r.lyrics is None:
+            rev.unread.append(c)
+        take(r)
+        return True
     if said(c, r"\btransitions?\b|\bdissolves?\b|\bcross[\s-]?fad|\bbeat zooms?|\bzoom punch|\bon the beats?\b|"
                r"\bdips? to black|\bflash(es)?\b|\bglitch") or plain_request(c).shake is not None:
         r = plain_request(c)
@@ -1142,6 +1148,8 @@ class Editing:
         if self.montage and s.open_with_best:
             self.open_with_best()
         self.speeds(s)
+        if s.lyrics is not None or s.lyric_style or s.lyric_color or s.lyric_position or s.lyric_reveal:
+            self.lyric_settings(s)
         self.finish_sound(s)
 
     def values(self) -> Callable[[Clip], float]:
@@ -1163,6 +1171,47 @@ class Editing:
         items = list(self.ctx.items or [])
         rng = mt.sharp_range(items) if items else (0.0, 1.0)
         return lambda a: mt.frame_scores(a.frames, rng, presets.taste(self.o.preset))
+
+    def lyric_settings(self, s: Request) -> None:
+        p = self.p
+        if not self.montage or not p.music:
+            self.not_done.append("song lyrics need a montage with a song")
+            return
+        if s.lyrics is False:
+            self.option_changes["lyrics"] = False
+            if p.show_lyrics:
+                p.show_lyrics = False
+                self.done.append("took the lyrics off")
+            else:
+                self.not_done.append("it shows no lyrics")
+            return
+        if not p.lyrics:
+            self.not_done.append("the song's lyrics were not found when the video was made (make it again as a lyric "
+                                 "edit, and paste the lyrics for the best result)")
+            return
+        bits = []
+        if not p.show_lyrics:
+            p.show_lyrics = True
+            self.option_changes["lyrics"] = True
+            bits.append("showed the song's lyrics")
+        if s.lyric_color and s.lyric_color != p.lyric_color:
+            p.lyric_color = s.lyric_color
+            bits.append("white and pink lyrics" if s.lyric_color == "mix" else f"made the lyrics {s.lyric_color}")
+        if s.lyric_style and s.lyric_style != p.lyric_style:
+            p.lyric_style = s.lyric_style
+            bits.append(f"gave the lyrics {s.lyric_style} lettering")
+        if s.lyric_position and s.lyric_position != p.lyric_position:
+            p.lyric_position = s.lyric_position
+            bits.append("put the lyrics beside the person in each shot" if s.lyric_position == "auto"
+                        else f"put the lyrics {'in the middle' if s.lyric_position == 'center' else 'on the ' + s.lyric_position}")
+        if s.lyric_reveal and s.lyric_reveal != p.lyric_reveal:
+            p.lyric_reveal = s.lyric_reveal
+            bits.append("lyrics appear word by word as they are sung" if s.lyric_reveal == "word"
+                        else "lyrics appear a whole line at a time")
+        if bits:
+            self.done += bits
+        else:
+            self.not_done.append("the lyrics already look like that")
 
     def speeds(self, s: Request) -> None:
         """Slow motion, speed ramps, a freeze at the end, the whole video's speed, and steadying."""
@@ -1506,6 +1555,11 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     """Settings chosen on the old plan that a fresh plan should keep."""
     new.look, new.grade = old.look, old.grade
     new.transitions, new.beat_zooms, new.shake = old.transitions, old.beat_zooms, old.shake
+    if old.lyrics:  # lines the user corrected stay corrected
+        new.lyrics = old.lyrics
+    new.show_lyrics = old.show_lyrics and bool(new.lyrics)
+    new.lyric_style, new.lyric_color = old.lyric_style, old.lyric_color
+    new.lyric_position, new.lyric_reveal = old.lyric_position, old.lyric_reveal
     new.title_style = old.title_style
     tt.retarget(old, new)
     new.caption_size, new.caption_position, new.show_captions = old.caption_size, old.caption_position, old.show_captions
