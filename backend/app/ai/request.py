@@ -35,6 +35,7 @@ class Request(BaseModel):
     beat_zooms: bool | None = Field(None, description="Quick zooms on strong beats of the music")
     slow_motion: bool | None = Field(None, description="Slow motion on the best moments")
     speed_ramps: bool | None = Field(None, description="Shots that rush in and slow down onto the cut")
+    shake: bool | None = Field(None, description="Camera shake on the beat, as in viral reels")
     freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
     speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
     caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
@@ -56,8 +57,11 @@ NUMBER = r"(\d+(?:\.\d+)?|" + "|".join(sorted(map(re.escape, NUMBERS), key=len, 
 
 # Checked in this order; the first that matches is the look. Words that only set brightness come last.
 LOOKS: list[tuple[Look, str]] = [
+    ("vhs", r"\bvhs\b|camcorder|\b(90s|y2k|retro tape|home video) (look|style|vibe|feel)"),
+    ("film", r"film grain|\bgrainy\b|\bgrain\b|vintage|old film|\b(retro|analog(ue)?|35 ?mm|kodak|film camera) (look|style|vibe|feel|film)?"),
+    ("teal_orange", r"teal (and|&|n) orange|orange (and|&|n) teal|blockbuster (look|colou?rs?|grade)|hollywood (look|colou?rs?|grade)"),
     ("black_and_white", r"black\s*(and|&|n)\s*white|\bb\s*&\s*w\b|\bb/w\b|monochrome|gr[ae]yscale"),
-    ("cinematic", r"cinematic|\bfilmic\b|movie look|film look|teal and orange"),
+    ("cinematic", r"cinematic|\bfilmic\b|movie look|film look"),
     ("warm", r"\bwarm|golden|sunset tones?|orange tones?"),
     ("cool", r"\bcool (look|tones?|colou?rs?)|\bcold (look|tones?)|blue tones?|\bicy\b"),
     ("vivid", r"vivid|vibrant|colou?rful|saturated|punchy colou?rs?|colou?rs? pop"),
@@ -67,8 +71,8 @@ LOOKS: list[tuple[Look, str]] = [
 NOT_YET = [  # things people ask for that the editor cannot do yet, and how to say so
     (r"time[\s-]*lapse|fast[\s-]*forward", "time-lapses"),
     (r"\breverse\b|\brewind\b|\bplay\w* (it |them |the \w+ )?backwards?\b", "playing clips backwards"),
-    (r"\b(glitch|spin|3d|cube|page[\s-]?turn|morph|flash|light[\s-]?leak) transitions?",
-     "that kind of transition (dissolves, fades through black, slides, wipes, zooms and whips are available)"),
+    (r"\b(spin|3d|cube|page[\s-]?turn|morph|light[\s-]?leak) transitions?",
+     "that kind of transition (dissolves, fades through black, slides, wipes, zooms, whips, flashes and glitches are available)"),
     (r"\blogo\b|watermark", "logos and watermarks"),
     (r"stickers?|emojis?|\bgifs?\b", "stickers and emoji"),
     (r"voice[\s-]*over|narrat", "voice-over"),
@@ -77,10 +81,16 @@ NOT_YET = [  # things people ask for that the editor cannot do yet, and how to s
 ]
 
 
+def look_name(look: str) -> str:
+    return {"teal_orange": "teal and orange", "vhs": "VHS tape"}.get(look, look.replace("_", " "))
+
+
 TRANSITION_NAMES = {"auto": "transitions chosen for the pace", "none": "straight cuts, no transitions",
                     "between": "dissolves between files only",
                     "smooth": "smooth dissolves", "dynamic": "lively transitions", "fade_black": "fades through black",
-                    "slide": "slide transitions", "zoom": "zoom transitions", "whip": "whip transitions"}
+                    "slide": "slide transitions", "zoom": "zoom transitions", "whip": "whip transitions",
+                    "flash": "white flash transitions", "glitch": "glitch transitions",
+                    "viral": "viral-style cuts with flashes and glitches on the beat"}
 
 
 def seconds(text: str) -> int | None:
@@ -145,7 +155,7 @@ def rules_request(prompt: str) -> Request:
     if looks:
         r.look = looks[0]
         if len(looks) > 1:
-            r.unsupported.append(f"mixing colour looks (only one is used: {looks[0].replace('_', ' ')})")
+            r.unsupported.append(f"mixing colour looks (only one is used: {look_name(looks[0])})")
     elif said(t, r"natural|no filter|as filmed|original colou?rs?"):
         r.look = "none"
     if said(t, r"keep (the )?(ums?|uhs?|fillers?)|leave (in )?(the )?(ums?|uhs?)"):
@@ -202,6 +212,13 @@ def speeds(t: str, r: Request, no: str) -> None:
                r"(background |wind |room |fan |traffic )?(noise|hiss|hum|buzz(ing)?|static)\b|\bnoise (removal|reduction|"
                r"cancel\w*)|\bclean(er)? (up )?(the )?(sound|audio|voice)|\bdenois|\bcrisp(er)? (audio|sound|voice)"):
         r.clean_sound = True
+    shaking = r"(camera |screen |beat |zoom )?shak(e|es|ing)\b(?!n)( effects?| on the beats?)?"
+    if said(t, not_ + shaking + r"( effects?)|\b(no|without|stop the) (camera |screen |beat )shak"):
+        r.shake = False
+    elif said(t, r"\b(add|with|some|more|use|want|put|plus|and|give it)( a| the| some)? " + shaking +
+               r"|\bshak(e|es|ing) (on|to|with) the (beats?|music|drops?)|\b(camera|screen|beat|zoom)[\s-]shake"):
+        if not said(t, r"\b(fix|remove|reduce|smooth( out)?|less|without)( the)? (camera )?shak"):
+            r.shake = True
     if said(t, r"\b(don't|do not|no) (stabili[sz]|steady)"):
         r.steady = False
     elif said(t, r"\bstabili[sz]|\bsteady|\bsteadier|\bless shaky|\b(fix|remove|reduce|smooth( out)?)( the)? (camera )?shak"):
@@ -220,6 +237,12 @@ def transitions(t: str) -> TransitionStyle | None:
     if said(t, r"\b(fade|dip)s? (to|through|into) black\b[\w\s]{0,15}\b(" + word + r"|between)|\bblack " + word +
             r"|\bdips? to black\b"):
         return "fade_black"
+    if said(t, r"\bviral (style )?(" + word + r"|cuts)|\btrending " + word):
+        return "viral"
+    if said(t, r"\b(white )?flash(es|y)?\b[\w\s]{0,10}\b(" + word + r"|cuts?|between)|\bflash (on|to) white"):
+        return "flash"
+    if said(t, r"\bglitch(es|y)?\b"):
+        return "glitch"
     if said(t, r"\bzoom " + word + r"|\bzoom (in )?between"):
         return "zoom"
     if said(t, r"\bwhip|\bswipe"):
@@ -252,7 +275,7 @@ def apply(r: Request, o: Options) -> Options:
                                  "beat_zooms": r.beat_zooms, "slow_motion": r.slow_motion,
                                  "speed_ramps": r.speed_ramps, "caption_style": r.caption_style,
                                  "sound_effects": r.sound_effects, "clean_sound": r.clean_sound,
-                                 "steady": r.steady}.items()
+                                 "steady": r.steady, "shake": r.shake}.items()
                if v is not None}
     if r.zooms is False and r.beat_zooms is None:
         changes["beat_zooms"] = False
@@ -310,7 +333,9 @@ def fit(r: Request, mode: Literal["talking", "montage"], length: bool = True) ->
                                  "ask for it to play faster or slower instead)")
         if r.sound_effects:
             r.unsupported.append("sound effects in a talking video (they go on moving transitions, which it has none of)")
-        r.slow_motion = r.speed_ramps = r.sound_effects = None
+        if r.shake:
+            r.unsupported.append("camera shake in a talking video (it goes on the beat of a montage's music)")
+        r.slow_motion = r.speed_ramps = r.sound_effects = r.shake = None
         if r.open_with_best:
             r.unsupported.append("moving the best moment of a talking video to the start")
         if r.keep_sound is False:
@@ -332,7 +357,7 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
     if r.aspect:
         parts.append({"9:16": "vertical", "16:9": "wide", "1:1": "square", "original": "original shape"}[r.aspect])
     if r.look:
-        parts.append("no colour change" if r.look == "none" else f"{r.look.replace('_', ' ')} look")
+        parts.append("no colour change" if r.look == "none" else f"{look_name(r.look)} look")
     if r.captions is False:
         parts.append("no captions")
     elif r.captions or r.caption_size or r.caption_position:
@@ -354,6 +379,8 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
         parts.append("slow motion on the best moments" if r.slow_motion else "no slow motion")
     if r.speed_ramps is not None:
         parts.append("speed ramps" if r.speed_ramps else "no speed ramps")
+    if r.shake is not None:
+        parts.append("camera shake on the beat" if r.shake else "no camera shake")
     if r.freeze_end:
         parts.append("a freeze frame at the end")
     if r.speed:

@@ -34,7 +34,8 @@ def test_zoom_words_do_not_mix_up():
     assert rules_request("don't zoom on the beat").beat_zooms is False
     assert rules_request("don't zoom on the beat").zooms is None
     assert "zooms on the beat in a talking video (it has no music)" in fit(rules_request("beat zooms"), "talking").unsupported
-    assert rules_request("glitch transitions").unsupported
+    assert rules_request("glitch transitions").transitions == "glitch"
+    assert rules_request("cube transitions").unsupported
 
 
 def test_planner_chooses_from_the_pace():

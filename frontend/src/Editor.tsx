@@ -19,6 +19,8 @@ const LOOK_CSS: Record<Look, string> = {
   none: 'none', warm: 'sepia(.28) saturate(1.15) hue-rotate(-6deg)', cool: 'saturate(.9) hue-rotate(12deg) brightness(1.02)',
   cinematic: 'contrast(1.12) saturate(.82) sepia(.12)', bright: 'brightness(1.12) contrast(1.04) saturate(1.1)',
   moody: 'brightness(.82) contrast(1.18) saturate(.72)', black_and_white: 'grayscale(1) contrast(1.15)', vivid: 'saturate(1.45) contrast(1.06)',
+  film: 'sepia(.3) contrast(.92) brightness(1.04) saturate(.85)', vhs: 'saturate(1.4) contrast(.9) blur(.6px) brightness(1.05)',
+  teal_orange: 'contrast(1.1) saturate(1.15) hue-rotate(-8deg) sepia(.15)',
 }
 
 /** Put new words on an old caption, sharing its time out when the word count changes. */
@@ -678,6 +680,10 @@ export function Editor({ project, refresh, close }: Props) {
                     {montage && plan.music && (
                       <Switch label="Zooms on the beat" hint="A quick punch in on strong beats" checked={plan.beat_zooms}
                         onChange={(v) => setPlan({ ...plan, beat_zooms: v })} />
+                    )}
+                    {montage && (
+                      <Switch label="Camera shake" hint="The picture jolts on beat cuts and beat zooms, as in viral reels"
+                        checked={!!plan.shake} onChange={(v) => setPlan({ ...plan, shake: v })} />
                     )}
                   </Group>
                   {!montage && (

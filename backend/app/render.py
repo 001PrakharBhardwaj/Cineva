@@ -21,6 +21,14 @@ LOOKS = {  # colour treatments, applied to the finished picture
     "moody": "eq=brightness=-0.05:contrast=1.15:saturation=0.75,vignette=PI/4",
     "black_and_white": "hue=s=0,eq=contrast=1.15",
     "vivid": "eq=saturation=1.35:contrast=1.06",
+    # Old film: blacks lifted and whites dimmed a little, warm, with moving grain and dark corners.
+    "film": "curves=all='0/0.06 0.5/0.52 1/0.94',colorbalance=rs=0.05:bs=-0.04:rh=0.05:bh=-0.05,"
+            "eq=saturation=0.88:contrast=1.04,noise=alls=10:allf=t+u,vignette=PI/5",
+    # A home video tape: colours bleed apart, soft and over-saturated, with noise.
+    "vhs": "rgbashift=rh=4:bh=-4,eq=saturation=1.3:contrast=0.94:brightness=0.02,gblur=sigma=0.7,"
+           "noise=alls=16:allf=t+u,vignette=PI/6",
+    # The blockbuster grade: blue-green shadows, orange skin and highlights.
+    "teal_orange": "colorbalance=rs=-0.09:gs=0.02:bs=0.11:rh=0.09:gh=0.02:bh=-0.09,eq=contrast=1.08:saturation=1.12",
 }
 def grade_filter(g) -> str:
     """FFmpeg filters for a colour grade copied from a reference video."""
@@ -37,7 +45,10 @@ QUALITY = {"standard": (None, "veryfast", 20, "160k"), "best": (None, "medium", 
            "small": (720, "veryfast", 26, "128k")}
 CACHE_VERSION = 3  # raise when render_clip changes, so old pieces are not reused
 XFADE = {"dissolve": "fade", "fade_black": "fadeblack", "slide": "slideleft", "wipe": "smoothleft", "zoom": "zoomin",
-         "whip": "hblur"}  # FFmpeg's names for each transition
+         "whip": "hblur", "flash": "fadewhite"}  # FFmpeg's names for each transition
+OVERLAPS = set(XFADE)  # transitions that blend two shots; a glitch is a cut, hit by an effect
+SHAKE_SECONDS, GLITCH_SECONDS = 0.32, 0.16  # how long a jolt of the camera, and a glitch, last
+SHAKE_CROP = 0.92  # the shaking picture is cropped in this far, so its edges never show
 PUNCH, PUNCH_IN, PUNCH_OUT = 0.1, 0.07, 0.23  # a beat zoom: how far, and seconds to push in and to come back
 WORKERS = max(1, min(3, (os.cpu_count() or 2) // 4))
 
@@ -431,6 +442,72 @@ def speaks(p: EditPlan, media: dict[str, Media]) -> bool:
 WHOOSHED = {"whip", "zoom", "slide", "wipe"}  # transitions that move, and so sound like something
 
 
+def cut_times(p: EditPlan, clips: list[Clip]) -> list[tuple[float, Clip, int]]:
+    """Each clip's start in seconds of the finished video, with the clip and its place."""
+    out, at = [], 0.0
+    for i, c in enumerate(clips):
+        out.append((at, c, i))
+        at += frames_of(c, p.fps) / p.fps
+    return out
+
+
+def beat_effects(p: EditPlan, clips: list[Clip]) -> tuple[list[float], list[float]]:
+    """When the camera jolts and when the picture glitches, in seconds of the finished video.
+
+    A shaking edit jolts on every other hard cut (the cuts are on the beat) and on every beat zoom; a glitch
+    transition glitches across its cut."""
+    shakes, glitches = [], []
+    for at, c, i in cut_times(p, clips):
+        if i and c.transition == "glitch":
+            glitches.append(max(0.0, at - GLITCH_SECONDS / 3))
+        if p.shake:
+            if i and c.transition in ("cut", "glitch", "flash") and i % 2 == 1:
+                shakes.append(at)
+            shakes += [at + t for t in c.punches]
+    shakes = sorted(shakes)
+    kept = []
+    for t in shakes:  # two jolts on top of each other read as one long wobble
+        if not kept or t - kept[-1] >= SHAKE_SECONDS:
+            kept.append(round(t, 3))
+    return kept[:60], [round(t, 3) for t in glitches][:60]
+
+
+def windows(times: list[float], length: float, fading: bool = True) -> str:
+    """An expression of t: from 1 down to 0 across each window (or 1 throughout it), 0 outside them."""
+    if fading:
+        return "+".join(f"if(between(t,{a:.3f},{a + length:.3f}),1-(t-{a:.3f})/{length:.3f},0)" for a in times)
+    return "+".join(f"between(t,{a:.3f},{a + length:.3f})" for a in times)
+
+
+def effect_graph(p: EditPlan, shakes: list[float], glitches: list[float], src: str, dst: str) -> list[str]:
+    """Filters that shake and glitch the joined picture at their moments."""
+    graph, now = [], src
+    if shakes or glitches:
+        # The jolt: a slightly cropped copy, pushed about quickly, shown over the picture while it shakes.
+        jolt = []
+        if shakes:
+            jolt.append(windows(shakes, SHAKE_SECONDS))
+        if glitches:
+            jolt.append(f"0.7*({windows(glitches, GLITCH_SECONDS)})")
+        amp = "(" + "+".join(jolt) + ")"
+        on = "+".join(x for x in (windows(shakes, SHAKE_SECONDS, False), windows(glitches, GLITCH_SECONDS, False)) if x)
+        graph += [f"{now}split=2[fxbase][fxcopy]",
+                  f"[fxcopy]crop=w=iw*{SHAKE_CROP}:h=ih*{SHAKE_CROP}"
+                  f":x='(iw-ow)/2*(1+min(1,{amp})*sin(t*71))':y='(ih-oh)/2*(1+min(1,{amp})*cos(t*53))',"
+                  f"scale={p.width}:{p.height}:flags=bicubic,setsar=1[fxshaken]",
+                  f"[fxbase][fxshaken]overlay=enable='{on}'[fxjolted]"]
+        now = "[fxjolted]"
+    if glitches:
+        # Colours torn apart and a burst of static, for a split second.
+        k = max(4, round(p.width * 0.018))
+        on = windows(glitches, GLITCH_SECONDS, False)
+        graph.append(f"{now}rgbashift=rh=-{k}:bh={k}:gv={k // 3}:enable='{on}',"
+                     f"noise=alls=45:allf=t:enable='{on}'[fxglitched]")
+        now = "[fxglitched]"
+    graph.append(f"{now}null{dst}")
+    return graph
+
+
 def effect_moments(p: EditPlan, clips: list[Clip]) -> list[tuple[float, str]]:
     """When each sound effect lands, in seconds of the finished video: a whoosh on every moving transition and
     into every speed ramp, a soft thump on every beat zoom."""
@@ -438,6 +515,10 @@ def effect_moments(p: EditPlan, clips: list[Clip]) -> list[tuple[float, str]]:
     for i, c in enumerate(clips):
         if i and (c.transition in WHOOSHED or c.speed_to):
             out.append((at, "whoosh"))
+        if i and c.transition == "flash":
+            out.append((at, "hit"))
+        if i and c.transition == "glitch":
+            out.append((at, "glitch"))
         out += [(at + t, "hit") for t in c.punches]
         at += frames_of(c, p.fps) / p.fps
     return sorted(out)[:200]
@@ -472,12 +553,25 @@ def hit(rate: int = AUDIO_RATE):
     return 0.3 * wave
 
 
+def glitch_sound(rate: int = AUDIO_RATE):
+    """A digital stutter: a few clipped, crushed bursts of noise and buzz."""
+    import numpy as np
+    n = int(0.18 * rate)
+    t = np.arange(n) / rate
+    rng = np.random.default_rng(11)
+    noise = np.round(rng.standard_normal(n) * 3) / 3  # crushed to a few levels
+    buzz = np.sign(np.sin(2 * np.pi * 180 * t))
+    gate = (np.floor(t / 0.03) % 2 == 0).astype(float)  # chopped into stutters
+    wave = (0.6 * noise + 0.4 * buzz) * gate * np.exp(-t / 0.09)
+    return 0.22 * wave / (np.abs(wave).max() + 1e-9)
+
+
 def write_effects(path: Path, moments: list[tuple[float, str]], total: float) -> None:
     """One sound track holding every effect at its moment, so the mix needs only one more input."""
     import wave as wav
     import numpy as np
     track = np.zeros(int((total + 1) * AUDIO_RATE))
-    sounds = {"whoosh": (whoosh(), 0.38), "hit": (hit(), 0.0)}
+    sounds = {"whoosh": (whoosh(), 0.38), "hit": (hit(), 0.0), "glitch": (glitch_sound(), 0.0)}
     for t, kind in moments:
         sound, peak = sounds[kind]
         start = int((t - peak) * AUDIO_RATE)
@@ -507,7 +601,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         clips = [c for c in p.clips if c.enabled]
         # Each transition is centred on its cut: the shot before it runs on by half of it, the shot after
         # starts half of it early. The video keeps its length, so cuts stay on the beat and captions in place.
-        half = [0] + [max(1, round(c.transition_seconds * p.fps / 2)) if c.transition != "cut" else 0
+        half = [0] + [max(1, round(c.transition_seconds * p.fps / 2)) if c.transition in OVERLAPS else 0
                       for c in clips[1:]]
         heads, tails = half, half[1:] + [0]
         names = [piece_name(c, media[c.source], p, h, t) for c, h, t in zip(clips, heads, tails)]
@@ -545,7 +639,13 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions
             k = short / min(p.width, p.height)
             picture.append(f"scale={even(p.width * k)}:{even(p.height * k)}:flags=bicubic")
-        graph.append("[joined]" + ",".join([*picture, "format=yuv420p"]) + "[v]")
+        shakes, glitches = beat_effects(p, clips)
+        if shakes or glitches:  # the jolts and glitches go on before the look, so a grain or grade covers them too
+            graph += effect_graph(p, shakes, glitches, "[joined]", "[hit]")
+            joined = "[hit]"
+        else:
+            joined = "[joined]"
+        graph.append(joined + ",".join([*picture, "format=yuv420p"]) + "[v]")
         sound = "[sound]"
         if p.clean_sound:
             # Rumble and hum below the voice go, then steady hiss, learnt from the recording as it plays.

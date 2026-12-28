@@ -177,7 +177,8 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
         plan.caption_style = o.caption_style or presets.choices(o.preset, "talking").get("caption_style", "line")
     plan.clean_sound = o.clean_sound if o.clean_sound is not None else talking
     plan.sound_effects = bool(o.sound_effects if o.sound_effects is not None
-                              else not talking and plan.transitions == "dynamic" and plan.music is not None)
+                              else not talking and plan.transitions in ("dynamic", "viral") and plan.music is not None)
+    plan.shake = bool(o.shake) and not talking
     if talking and o.steady:
         for c in plan.clips:
             c.steady = True

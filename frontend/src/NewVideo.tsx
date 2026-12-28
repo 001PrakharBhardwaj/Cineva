@@ -16,6 +16,7 @@ const EXAMPLES = {
   montage: ['30 seconds, cinematic, start with the best shot', 'Energetic and colourful, 15 seconds, music only',
     'Slow and warm, like old summer memories', 'Fast, zoom transitions, zooms on the beat',
     'Highlights with slow motion, speed ramps and whooshes',
+    'Viral Instagram edit: flashes, glitches and camera shake on the beat', 'Vintage film look with grain',
     'Birthday party, title "Happy birthday!", end with "Love you"'],
 }
 const isPhoto = (f: File) => /\.(jpe?g|png|webp|bmp)$/i.test(f.name)
@@ -24,7 +25,7 @@ const isVideo = (f: File) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name)
 const PLAIN: Partial<Options> = {
   pace: 'normal', transitions: 'auto', look: null, beat_zooms: null, open_with_best: false, keep_sound: true,
   length: 30, captions: true, caption_size: null, zooms: true, remove_fillers: true, caption_style: null,
-  slow_motion: null, speed_ramps: null, steady: null, clean_sound: null, sound_effects: false,
+  slow_motion: null, speed_ramps: null, steady: null, clean_sound: null, sound_effects: false, shake: false,
 }
 // Slow motion and speed ramps, as one choice in the form.
 const SPEEDS: [string, string, boolean | null, boolean | null][] = [
@@ -300,6 +301,7 @@ export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) 
             {music && <Switch label="Keep the clips’ own sound" hint="Quietly, under the song" checked={o.keep_sound} onChange={(v) => set({ keep_sound: v })} />}
             <Switch label="Steady shaky shots" checked={o.steady !== false} onChange={(v) => set({ steady: v ? null : false })} />
             <Switch label="Whooshes" hint="On moving transitions and speed ramps" checked={!!o.sound_effects} onChange={(v) => set({ sound_effects: v })} />
+            <Switch label="Camera shake" hint="Jolts on the beat, as in viral reels" checked={!!o.shake} onChange={(v) => set({ shake: v })} />
           </>
         ) : (
           <>

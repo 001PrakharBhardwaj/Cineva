@@ -1,4 +1,4 @@
-"""Ready-made kinds of video: travel, vlog, birthday, promo and highlights.
+"""Ready-made kinds of video: travel, vlog, birthday, promo, highlights and viral reels.
 
 A preset does two things. It fills in the choices a person would otherwise have to know to make (pace,
 transitions, colour, zooms on the beat, length), and it changes what counts as a good moment: a travel video
@@ -28,8 +28,9 @@ TASTES: dict[str, Taste] = {
     "birthday": Taste(face=0.4, shake_from=20),  # people, even when the camera moves a little
     "promo": Taste(sharp=0.65, shake=1.1),  # clean, sharp product shots
     "highlights": Taste(face=0.1, shake_from=28, shake=0.5, action=0.3),  # the moments where things happen
+    "viral": Taste(face=0.25, shake_from=24, shake=0.6, action=0.25),  # people and movement: what stops a scroll
 }
-END_STRONG = {"promo", "highlights"}  # the second best shot closes the video
+END_STRONG = {"promo", "highlights", "viral"}  # the second best shot closes the video
 
 # What each preset chooses, per kind of video. Keys are request settings (see request.Request).
 PRESETS: dict[str, dict] = {
@@ -68,10 +69,22 @@ PRESETS: dict[str, dict] = {
                     "open_with_best": True, "length": 30, "slow_motion": True, "speed_ramps": True,
                     "sound_effects": True},
     },
+    "viral": {
+        "title": "Viral reel", "blurb": "The trending reel edit: the best moment first as a hook, hard cuts on the beat, "
+                                       "velocity ramps, camera shake, white flashes and glitches, punchy colour.",
+        "lettering": "bold", "hints": {"title": "Wait for it…"},
+        "talking": {"pace": "fast", "captions": True, "caption_size": "large", "zooms": True,
+                    "remove_fillers": True, "transitions": "none", "caption_style": "word", "clean_sound": True},
+        "montage": {"pace": "fast", "transitions": "viral", "look": "vivid", "beat_zooms": True,
+                    "open_with_best": True, "keep_sound": False, "length": 15, "slow_motion": True,
+                    "speed_ramps": True, "sound_effects": True, "shake": True},
+    },
 }
 
 # Request words for each preset, checked in this order.
 WORDS: list[tuple[Preset, str]] = [
+    ("viral", r"\bviral\b|\btrending\b|\bvelocity edit|\b(insta(gram)?|tiktok|capcut)[\s-]*(style )?(edit|reel)s?\b|"
+              r"\b(an?|my) edit\b|\bedit (like|that goes) (the )?(viral|trend)"),
     ("birthday", r"\bbirthday|\bbday\b|\bparty\b|\bcelebrat|\banniversary|\bwedding"),
     ("promo", r"\bpromo(tion(al)?)?\b|\badvert|\b(an|my|our) ad\b|\bad (video|reel)|\bcommercial\b|\bproduct (video|reel|launch)"),
     ("highlights", r"\bhighlights?\b|\bbest bits\b|\b(sports?|game|match|action) (video|reel|edit|montage)"),

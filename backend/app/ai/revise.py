@@ -18,7 +18,7 @@ from ..schema import CaptionPosition, Clip, EditPlan, Media, Music, Options, Tit
 from ..validate import MAX_PHOTO, MIN_CLIP
 from . import montage as mt
 from .base import Analysis
-from .request import NUMBERS, Request, fit, rules_request, said
+from .request import NUMBERS, Request, fit, look_name, rules_request, said
 from .rules import LEEWAY, PUNCH, importance_by_rules, shorten
 from .transitions import dress
 from . import presets
@@ -229,9 +229,9 @@ def read_settings(c: str, rev: Revision) -> bool:
             rev.unread.append(c)
         return True
     if said(c, r"\btransitions?\b|\bdissolves?\b|\bcross[\s-]?fad|\bbeat zooms?|\bzoom punch|\bon the beats?\b|"
-               r"\bdips? to black"):
+               r"\bdips? to black|\bflash(es)?\b|\bglitch") or plain_request(c).shake is not None:
         r = plain_request(c)
-        if r.transitions is None and r.beat_zooms is None:
+        if r.transitions is None and r.beat_zooms is None and r.shake is None:
             rev.unread.append(c)
         take(r)
         return True
@@ -1074,9 +1074,9 @@ class Editing:
                               "original": "gave it the shape of your footage"}[s.aspect])
         if s.look and s.look != p.look:
             p.look = s.look
-            self.done.append("took the colour look off" if s.look == "none" else f"gave it a {s.look.replace('_', ' ')} look")
+            self.done.append("took the colour look off" if s.look == "none" else f"gave it a {look_name(s.look)} look")
         elif s.look:
-            self.not_done.append(f"it already has the {s.look.replace('_', ' ')} look")
+            self.not_done.append(f"it already has the {look_name(s.look)} look")
         if not self.montage:
             if s.captions is not None and s.captions != p.show_captions:
                 p.show_captions = s.captions
@@ -1128,6 +1128,15 @@ class Editing:
                 self.done.append("added zooms on the beat" if s.beat_zooms else "took out the zooms on the beat")
         if s.zooms is False and p.beat_zooms:
             p.beat_zooms = False
+        if s.shake is not None:
+            if not self.montage:
+                self.not_done.append("camera shake in a talking video (it goes on the beat of a montage)")
+            elif s.shake == p.shake:
+                self.not_done.append("it already shakes on the beat" if s.shake else "it has no camera shake")
+            else:
+                p.shake = s.shake
+                self.option_changes["shake"] = s.shake
+                self.done.append("added camera shake on the beat" if s.shake else "took the camera shake out")
         if self.montage or self.p.music or self.ctx.first_music:
             self.sound(rev, s)
         if self.montage and s.open_with_best:
@@ -1496,7 +1505,7 @@ def size_for(plan: EditPlan, media: dict[str, Media], mode: str, aspect: str) ->
 def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     """Settings chosen on the old plan that a fresh plan should keep."""
     new.look, new.grade = old.look, old.grade
-    new.transitions, new.beat_zooms = old.transitions, old.beat_zooms
+    new.transitions, new.beat_zooms, new.shake = old.transitions, old.beat_zooms, old.shake
     new.title_style = old.title_style
     tt.retarget(old, new)
     new.caption_size, new.caption_position, new.show_captions = old.caption_size, old.caption_position, old.show_captions

@@ -10,20 +10,24 @@ from pydantic import BaseModel, ConfigDict, Field
 Aspect = Literal["9:16", "16:9", "1:1", "original"]
 Pace = Literal["relaxed", "normal", "fast"]
 # Colour treatments the renderer knows. "none" leaves the picture as it was filmed.
-Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid"]
+Look = Literal["none", "warm", "cool", "cinematic", "bright", "moody", "black_and_white", "vivid", "film", "vhs",
+               "teal_orange"]
 CaptionSize = Literal["small", "medium", "large"]
 CaptionPosition = Literal["bottom", "middle", "top"]
 # "line" shows the sentence with the spoken word lit up; "pop" shows a few words at a time, big, popping in as
 # they are said (the style of Reels and Shorts); "word" shows one word at a time.
 CaptionStyle = Literal["line", "pop", "word"]
-# How one shot gives way to the next. "cut" is no transition.
-Transition = Literal["cut", "dissolve", "fade_black", "slide", "wipe", "zoom", "whip"]
+# How one shot gives way to the next. "cut" is no transition. "flash" cuts through a burst of white; "glitch" is a
+# cut hit by a split-second digital glitch (colours torn apart, the picture jolted), as in viral reels.
+Transition = Literal["cut", "dissolve", "fade_black", "slide", "wipe", "zoom", "whip", "flash", "glitch"]
 # The plan's choice of transitions. "auto" lets the planner choose from the pace and the music.
 # "between" keeps cuts inside each file and dissolves where one file gives way to the next.
 TitleStyle = Literal["bold", "elegant", "minimal"]  # the lettering of titles
-TransitionStyle = Literal["auto", "none", "between", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip"]
+# "viral" is the style of trending reels: hard cuts on the beat, white flashes on the big beats, glitches between.
+TransitionStyle = Literal["auto", "none", "between", "smooth", "dynamic", "fade_black", "slide", "zoom", "whip", "flash",
+                          "glitch", "viral"]
 # Ready-made kinds of video. A preset fills the form's choices and changes which moments are judged best.
-Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights"]
+Preset = Literal["none", "travel", "vlog", "birthday", "promo", "highlights", "viral"]
 
 
 class Strict(BaseModel):
@@ -55,6 +59,7 @@ class Options(Strict):
     steady: bool | None = None  # steady shaky shots; None steadies the shakiest
     clean_sound: bool | None = None  # take out hiss and hum; None does it for talking videos
     sound_effects: bool | None = None  # whooshes on transitions; None adds them to lively montages
+    shake: bool | None = None  # montage: the camera jolts on the beat; None lets the preset choose
     title: str | None = Field(None, max_length=80)  # opening title, as typed in the form
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
@@ -183,6 +188,7 @@ class EditPlan(Strict):
     clean_sound: bool = False  # take hiss and hum out of the clips' own sound
     duck: bool = True  # music goes quieter while someone speaks
     sound_effects: bool = False  # whooshes on transitions and speed ramps
+    shake: bool = False  # the picture jolts on beat cuts and beat zooms, as in viral reels
     transitions: TransitionStyle = "none"  # the style the clips' transitions were chosen from
     beat_zooms: bool = False
     titles: list[Title] = Field([], max_length=20)

@@ -11,8 +11,9 @@ from ..schema import Clip, Media, Options
 from .base import Analysis
 from .presets import taste
 
-SLOW = {"travel", "birthday", "highlights"}  # kinds of video that slow their best moments down
-RAMPS = {"promo", "highlights"}
+SLOW = {"travel", "birthday", "highlights", "viral"}  # kinds of video that slow their best moments down
+RAMPS = {"promo", "highlights", "viral"}
+VELOCITY = {"viral"}  # kinds of video whose ramps go on every few shots (a velocity edit), not on a few
 RAMP = (2.0, 0.6)  # a ramp starts at double speed and ends at a little over half
 MIN_SLOW, MIN_RAMP = 1.0, 1.0  # shorter shots are over before the change of speed can be seen
 FREEZE = 1.5  # seconds the last frame is held, when asked for
@@ -102,7 +103,7 @@ def plan(clips: list[Clip], items: dict[str, Analysis], value: list[float], o: O
         elif o.slow_motion:
             notes.append("No shot was long enough for slow motion.")
     if wants(o, "speed_ramps", RAMPS):
-        n = max(1, min(3, round(len(videos) / 5)))
+        n = max(1, round(len(videos) / 3)) if o.preset in VELOCITY else max(1, min(3, round(len(videos) / 5)))
         free = [i for i in videos[1:-1] if clips[i].speed == 1 and clips[i].seconds() >= MIN_RAMP]
         free.sort(key=lambda i: -movement(items[clips[i].source], clips[i].start, clips[i].end))
         done = 0

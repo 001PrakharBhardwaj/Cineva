@@ -131,6 +131,10 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
 - [x] 7.4 Speed, sound, captions and framing: slow motion, speed ramps, freeze frames, playing faster, steadying,
   the crop following a face, pop-up and one-word captions, noise removal, music under a talking video that dips
   under speech, whooshes and beat thumps made by the editor itself (no sound files are downloaded)
+- [x] 7.5 Viral reel edits: a "Viral reel" kind of video (best moment first as a hook, hard cuts on the beat,
+  velocity ramps every few shots, camera shake on the beat, white flash and glitch transitions with their own
+  sounds, one-word captions for talking reels), and vintage film, VHS tape and teal-and-orange looks. Ask for
+  "a viral reel", "an Instagram edit", "flash transitions", "camera shake" or "a vintage look"
 
 ## Known limits
 

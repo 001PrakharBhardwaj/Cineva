@@ -23,6 +23,7 @@ export type Options = {
   steady?: boolean | null
   clean_sound?: boolean | null
   sound_effects?: boolean | null
+  shake?: boolean | null
   title?: string | null
   subtitle?: string | null
   end_text?: string | null
@@ -38,22 +39,25 @@ export type Title = {
   id: string; kind: 'opening' | 'ending' | 'text'; text: string; sub: string | null
   clip: string | null; offset: number; seconds: number; position: 'bottom' | 'middle' | 'top'
 }
-export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights'
+export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights' | 'viral'
 /** What a preset chooses for one kind of video. */
 export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
   'keep_sound' | 'length' | 'captions' | 'caption_size' | 'zooms' | 'remove_fillers' | 'caption_style' | 'slow_motion' |
-  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects'>>
+  'speed_ramps' | 'steady' | 'clean_sound' | 'sound_effects' | 'shake'>>
 export type PresetInfo = {
   name: Preset; title: string; blurb: string; talking?: PresetChoices; montage?: PresetChoices
   lettering: TitleStyle; hints: { title?: string; subtitle?: string; end_text?: string }
 }
-export type Transition = 'cut' | 'dissolve' | 'fade_black' | 'slide' | 'wipe' | 'zoom' | 'whip'
+export type Transition = 'cut' | 'dissolve' | 'fade_black' | 'slide' | 'wipe' | 'zoom' | 'whip' | 'flash' | 'glitch'
 export type TransitionStyle = 'auto' | 'none' | 'between' | 'smooth' | 'dynamic' | 'fade_black' | 'slide' | 'zoom' | 'whip'
+  | 'flash' | 'glitch' | 'viral'
 export const TRANSITIONS: [TransitionStyle, string][] = [['none', 'Straight cuts'], ['smooth', 'Smooth dissolves'],
-  ['dynamic', 'Lively mix'], ['between', 'Dissolves between files only'], ['fade_black', 'Fade through black'], ['slide', 'Slides'], ['zoom', 'Zooms'], ['whip', 'Whips']]
-export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid'
+  ['dynamic', 'Lively mix'], ['between', 'Dissolves between files only'], ['fade_black', 'Fade through black'], ['slide', 'Slides'], ['zoom', 'Zooms'], ['whip', 'Whips'],
+  ['viral', 'Viral: flashes and glitches on the beat'], ['flash', 'White flashes'], ['glitch', 'Glitches']]
+export type Look = 'none' | 'warm' | 'cool' | 'cinematic' | 'bright' | 'moody' | 'black_and_white' | 'vivid' | 'film' | 'vhs' | 'teal_orange'
 export const LOOKS: [Look, string][] = [['none', 'As filmed'], ['warm', 'Warm'], ['cool', 'Cool'], ['cinematic', 'Cinematic'],
-  ['bright', 'Bright'], ['moody', 'Dark and moody'], ['black_and_white', 'Black and white'], ['vivid', 'Vivid']]
+  ['bright', 'Bright'], ['moody', 'Dark and moody'], ['black_and_white', 'Black and white'], ['vivid', 'Vivid'],
+  ['film', 'Vintage film'], ['vhs', 'VHS tape'], ['teal_orange', 'Teal and orange']]
 export type ProjectFile = { file: string; name: string; kind: 'video' | 'photo' | 'music' }
 export type Project = {
   id: string; name: string; status: 'working' | 'ready' | 'failed'; stage: string
@@ -87,6 +91,7 @@ export type Plan = {
   caption_size: 'small' | 'medium' | 'large'; caption_position: 'bottom' | 'middle' | 'top'; planned_by: string; notes: string[]
   transitions: TransitionStyle; beat_zooms: boolean; titles: Title[]; title_style: TitleStyle
   caption_style: CaptionStyle; clean_sound: boolean; duck: boolean; sound_effects: boolean
+  shake: boolean
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {
