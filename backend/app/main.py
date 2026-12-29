@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db, ffmpeg, media, pipeline, privacy
 from .ai import presets
+from . import lettering
 from .ai.ollama import OllamaProvider
 from .ai.transitions import dress
 from .schema import EditPlan, Options
@@ -81,6 +82,20 @@ def changeable(p: dict) -> None:
 def list_presets():
     """Ready-made kinds of video, and the choices each one makes."""
     return presets.listing()
+
+
+@app.get("/api/fonts")
+def list_fonts():
+    """The font library, for the font picker."""
+    return lettering.listing()
+
+
+@app.get("/api/fonts/{file}")
+def font_file(file: str):
+    f = next((f for f in lettering.LIBRARY.values() if f.file == file), None)
+    if f is None:
+        raise HTTPException(404, "No such font")
+    return FileResponse(lettering.FILES / f.file, media_type="font/ttf", headers={"Cache-Control": "max-age=604800"})
 
 
 @app.get("/api/system")

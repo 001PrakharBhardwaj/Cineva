@@ -5,7 +5,9 @@ so a clip can be switched on or off without rewriting the captions.
 """
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .lettering import LIBRARY
 
 Aspect = Literal["9:16", "16:9", "1:1", "original"]
 Pace = Literal["relaxed", "normal", "fast"]
@@ -37,6 +39,23 @@ LyricReveal = Literal["word", "line"]
 # How many effects the song's structure gets: punches on its hits, jolts, flashes and a colour reveal on the drop,
 # light leaks in calm parts, a strobe into the drop. "off" leaves effects to the other settings.
 Intensity = Literal["off", "subtle", "bold", "extreme"]
+# How text comes onto the picture, and what sets it off from the picture behind it.
+TextAnimation = Literal["fade", "pop", "rise", "slide", "typewriter", "zoom", "blur", "bounce", "none"]
+TextEffect = Literal["auto", "shadow", "outline", "glow", "neon", "box", "none"]
+# A filter on one shot. "mirror" reflects the left half of the picture onto the right.
+ShotEffect = Literal["none", "black_and_white", "sepia", "rgb_split", "dreamy", "blur", "pixelate", "negative", "duotone",
+                     "mirror"]
+# How a shot of another shape fills the frame: cropped to fill it, or whole, over a blurred copy of itself or black.
+Fit = Literal["fill", "blur", "black"]
+Colour = str  # "#rrggbb"
+COLOUR = r"^#[0-9a-fA-F]{6}$"
+Place = float  # a fraction of the picture's width or height, from its left or top edge
+
+
+def known_font(v: str | None) -> str | None:
+    if v is not None and v not in LIBRARY:
+        raise ValueError(f"unknown font {v!r}")
+    return v
 
 
 class Strict(BaseModel):
@@ -85,9 +104,14 @@ class Options(Strict):
     subtitle: str | None = Field(None, max_length=80)
     end_text: str | None = Field(None, max_length=80)  # closing words, such as a shop's address
     title_style: TitleStyle | None = None  # None: what suits the preset
+    title_font: str | None = None  # fonts of the library chosen on the form; None: the lettering
+    caption_font: str | None = None
+    lyric_font: str | None = None
     shot_seconds: float | None = Field(None, ge=0.3, le=15)  # how long a shot lasts, when copied from a reference
     reference: str | None = Field(None, pattern=r"^reference\.[a-z0-9]{2,5}$")  # set by the server, never the page
     reference_name: str | None = Field(None, max_length=200)
+
+    _fonts = field_validator("title_font", "caption_font", "lyric_font")(classmethod(lambda cls, v: known_font(v)))
 
 
 class Media(Strict):
@@ -131,6 +155,9 @@ class Clip(Strict):
     # Where the crop follows a moving face: (source time, x, y), x and y as fractions. Empty: focus_x, focus_y.
     path: list[tuple[float, float, float]] = Field([], max_length=80)
     reverse: bool = False  # the shot plays backwards (a rewind)
+    mirror: bool = False  # flipped left to right
+    effect: ShotEffect = "none"
+    fit: Fit = "fill"
 
     def played(self) -> float:
         """Seconds of the source footage, as they last in the finished video, before any freeze."""
@@ -176,6 +203,17 @@ class Title(Strict):
     offset: float = Field(0, ge=0, le=600)  # for "text": seconds after that clip starts
     seconds: float = Field(2.5, ge=0.5, le=10)
     position: CaptionPosition = "middle"
+    # The user's own lettering and placement. None keeps the plan's: its title font or style, white, the position.
+    font: str | None = None  # a font of the library (lettering.py)
+    color: Colour | None = Field(None, pattern=COLOUR)
+    size: float = Field(1.0, ge=0.3, le=3)  # compared with the size Cineva chooses
+    x: Place | None = Field(None, ge=0, le=1)  # where the middle of the text is, dragged there by the user
+    y: Place | None = Field(None, ge=0, le=1)
+    angle: float = Field(0, ge=-45, le=45)  # degrees, clockwise
+    animation: TextAnimation = "fade"
+    effect: TextEffect = "auto"
+
+    _font = field_validator("font")(classmethod(lambda cls, v: known_font(v)))
 
 
 class Lyric(Strict):
@@ -202,6 +240,25 @@ class Grade(Strict):
     warmth: float = Field(0, ge=-0.4, le=0.4)  # above 0 more orange, below 0 more blue
 
 
+class Adjust(Strict):
+    """The user's own colour and picture adjustments, on top of the look. 0 changes nothing."""
+    exposure: float = Field(0, ge=-1, le=1)
+    contrast: float = Field(0, ge=-1, le=1)
+    saturation: float = Field(0, ge=-1, le=1)
+    vibrance: float = Field(0, ge=-1, le=1)  # strengthens dull colours more than strong ones, and spares skin
+    warmth: float = Field(0, ge=-1, le=1)  # above 0 more orange, below 0 more blue
+    tint: float = Field(0, ge=-1, le=1)  # above 0 more magenta, below 0 more green
+    highlights: float = Field(0, ge=-1, le=1)
+    shadows: float = Field(0, ge=-1, le=1)
+    fade: float = Field(0, ge=0, le=1)  # blacks lifted to grey, a washed-out film look
+    sharpen: float = Field(0, ge=0, le=1)
+    vignette: float = Field(0, ge=0, le=1)  # dark corners
+    grain: float = Field(0, ge=0, le=1)  # moving film grain
+
+    def plain(self) -> bool:
+        return not any(getattr(self, k) for k in type(self).model_fields)
+
+
 class EditPlan(Strict):
     version: Literal[1] = 1
     width: int = Field(ge=64, le=3840)
@@ -216,6 +273,11 @@ class EditPlan(Strict):
     caption_size: CaptionSize = "medium"
     caption_position: CaptionPosition = "bottom"
     caption_style: CaptionStyle = "line"
+    caption_font: str | None = None  # a font of the library; None is the classic lettering
+    caption_color: Colour | None = Field(None, pattern=COLOUR)  # the words; None is white
+    caption_highlight: Colour | None = Field(None, pattern=COLOUR)  # the spoken word; None is yellow
+    caption_x: Place | None = Field(None, ge=0, le=1)  # dragged by the user: where the middle of the captions sits
+    caption_y: Place | None = Field(None, ge=0, le=1)
     clean_sound: bool = False  # take hiss and hum out of the clips' own sound
     duck: bool = True  # music goes quieter while someone speaks
     sound_effects: bool = False  # whooshes on transitions and speed ramps
@@ -226,6 +288,9 @@ class EditPlan(Strict):
     lyric_color: LyricColor = "mix"
     lyric_position: LyricPosition = "auto"
     lyric_reveal: LyricReveal = "word"
+    lyric_font: str | None = None  # a font of the library; None is the lyric style's lettering
+    lyric_x: Place | None = Field(None, ge=0, le=1)  # dragged by the user: every line sits here instead of beside the person
+    lyric_y: Place | None = Field(None, ge=0, le=1)
     letterbox: bool = False  # the picture is a 2.39:1 strip, with black bars above and below
     blackouts: list[tuple[float, float]] = Field([], max_length=10)  # seconds of the video when the picture is black
     intensity: Intensity = "off"
@@ -240,5 +305,9 @@ class EditPlan(Strict):
     beat_zooms: bool = False
     titles: list[Title] = Field([], max_length=20)
     title_style: TitleStyle = "bold"
+    title_font: str | None = None  # a font of the library for every title without its own; None is title_style
+    adjust: Adjust = Adjust()
     planned_by: str = "rules"
     notes: list[str] = []
+
+    _fonts = field_validator("caption_font", "lyric_font", "title_font")(classmethod(lambda cls, v: known_font(v)))

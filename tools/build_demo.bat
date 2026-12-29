@@ -7,4 +7,6 @@ robocopy "%HERE%\frontend" "%STORE%\frontend" /E /XD node_modules dist dist-demo
 pushd "%STORE%\frontend"
 call npm run build:demo -- --outDir "%HERE%\site\demo" || (popd & echo The demo could not be built. & exit /b 1)
 popd
+rem The demo draws text in Cineva's own fonts.
+robocopy "%HERE%\backend\app\fonts\files" "%HERE%\site\demo\fonts" *.ttf /NJH /NJS /NFL /NDL /NP >nul
 echo The demo is in site\demo.

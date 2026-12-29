@@ -45,6 +45,65 @@ def grade_filter(g) -> str:
             f"colorbalance=rs={w * 0.6:.3f}:bs={-w * 0.6:.3f}:rm={w:.3f}:bm={-w:.3f}:rh={w * 0.4:.3f}:bh={-w * 0.4:.3f}")
 
 
+def adjust_filter(a) -> str:
+    """FFmpeg filters for the user's own adjustments: each slider from -1 (or 0) to 1, 0 changing nothing."""
+    if a is None or a.plain():
+        return ""
+    f = []
+    if a.exposure or a.contrast or a.saturation:
+        f.append(f"eq=brightness={a.exposure * 0.1:.3f}:gamma={2 ** (a.exposure * 0.7):.3f}"
+                 f":contrast={1 + a.contrast * 0.45:.3f}:saturation={1 + a.saturation:.3f}")
+    if a.vibrance:
+        f.append(f"vibrance=intensity={a.vibrance * 0.9:.3f}")
+    if a.warmth or a.tint:
+        w, t = a.warmth, a.tint
+        f.append(f"colorbalance=rs={w * 0.06:.3f}:bs={-w * 0.06:.3f}:rm={w * 0.12 + t * 0.05:.3f}:gm={-t * 0.1:.3f}"
+                 f":bm={-w * 0.12 + t * 0.05:.3f}:rh={w * 0.04:.3f}:bh={-w * 0.04:.3f}")
+    if a.shadows or a.highlights or a.fade:
+        black, white = a.fade * 0.2, 1 - a.fade * 0.04
+        low, high = 0.25 + a.shadows * 0.1 + a.fade * 0.08, 0.75 + a.highlights * 0.1
+        f.append(f"curves=all='0/{black:.3f} 0.25/{low:.3f} 0.75/{min(high, 0.99):.3f} 1/{white:.3f}'")
+    if a.sharpen:
+        f.append(f"unsharp=5:5:{a.sharpen * 1.4:.2f}")
+    if a.vignette:
+        f.append(f"vignette=angle={0.25 + a.vignette * 0.7:.3f}")
+    if a.grain:
+        f.append(f"noise=alls={round(4 + a.grain * 26)}:allf=t+u")
+    return ",".join(f)
+
+
+def shot_effect(effect: str, W: int, H: int) -> list[str]:
+    """Filters for a shot's own effect, at the video's size."""
+    k = max(3, round(W * 0.008))
+    return {
+        "none": [],
+        "black_and_white": ["hue=s=0", "eq=contrast=1.12"],
+        "sepia": ["colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131"],
+        "rgb_split": [f"rgbashift=rh=-{k}:bh={k}"],
+        # Soft light blooming around everything, a little hazy.
+        "dreamy": ["format=gbrp", "split[dra][drb]", f"[drb]scale={even(W / 4)}:{even(H / 4)},gblur=sigma={max(2, W // 160)},"
+                   f"scale={W}:{H}[drc]", "[dra][drc]blend=all_mode=screen:all_opacity=0.5", "format=yuv420p"],
+        "blur": [f"gblur=sigma={max(2, W // 90)}"],
+        "pixelate": [f"scale={even(W / 28)}:{even(H / 28)}:flags=area", f"scale={W}:{H}:flags=neighbor"],
+        "negative": ["negate"],
+        # Two colours: deep purple shadows, pink light.
+        "duotone": ["hue=s=0", "format=gbrp", "lutrgb=r='40+val*0.85':g='18+val*0.47':b='90+val*0.6'", "format=yuv420p"],
+        "mirror": ["split[mra][mrb]", "[mrb]crop=iw/2:ih:0:0,hflip[mrc]", "[mra][mrc]overlay=x=main_w/2:y=0"],
+    }[effect]
+
+
+def fitted(fit: str, W: int, H: int) -> list[str]:
+    """The whole picture inside a W by H frame, over a blurred, darkened copy of itself or black."""
+    if fit == "black":
+        return [f"scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black"]
+    return ["split[fta][ftb]",
+            f"[ftb]scale={even(W / 4)}:{even(H / 4)}:force_original_aspect_ratio=increase,crop={even(W / 4)}:{even(H / 4)},"
+            f"gblur=sigma={max(4, W // 60)},eq=brightness=-0.08:saturation=0.9,scale={W}:{H}[ftc]",
+            f"[fta]scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2[ftd]",
+            "[ftc][ftd]overlay=x=(main_w-overlay_w)/2:y=(main_h-overlay_h)/2"]
+
+
 CAPTION_SCALE = {"small": 0.75, "medium": 1.0, "large": 1.3}
 # Final encoding: (largest short side or None, x264 preset, quality CRF, audio bitrate)
 QUALITY = {"standard": (None, "veryfast", 20, "160k"), "best": (None, "medium", 17, "192k"),
@@ -187,16 +246,31 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
     if pad:
         f.append(f"tpad=start_mode=clone:start={pad}")
     xs, ys = f"{int(x)}", f"{int(y)}"
-    if c.path and timing is not None and m.kind == "video":
+    # Whole, not cropped: only where the shot's shape is not already the video's.
+    whole = c.fit != "fill" and abs(m.width / m.height - ratio) > 0.02
+    if whole:
+        a, b = (c.zoom.start, c.zoom.end) if not still else (1.0, 1.0)
+        if still:
+            f += fitted(c.fit, W, H)
+            if z > 1:
+                f.append(f"crop={even(W / z)}:{even(H / z)},scale={W}:{H}:flags=bicubic")
+        else:
+            f += fitted(c.fit, W * 2, H * 2)
+            f.append(f"zoompan=z='{a}+({b - a:.4f})*on/{total}{punches(c, p.fps, head)}'"
+                     f":x='(iw-iw/zoom)*0.5':y='(ih-ih/zoom)*0.5':d=1:s={W}x{H}:fps={p.fps}")
+    elif c.path and timing is not None and m.kind == "video":
         # Follow the face: the crop moves between the points where it was found.
         pts = smooth_path(c.path)
         shift = pad / p.fps
         xs = "'" + path_expr([(shift + timing.piece_time(t), px * m.width - cw / 2) for t, px, _ in pts], 0, m.width - cw) + "'"
         ys = "'" + path_expr([(shift + timing.piece_time(t), py * m.height - ch * 0.42) for t, _, py in pts], 0, m.height - ch) + "'"
-    f.append(f"crop={even(cw)}:{even(ch)}:{xs}:{ys}")
-    if still:
+    if whole:
+        pass
+    elif still:
+        f.append(f"crop={even(cw)}:{even(ch)}:{xs}:{ys}")
         f.append(f"scale={W}:{H}:flags=bicubic:out_range=tv")
     else:
+        f.append(f"crop={even(cw)}:{even(ch)}:{xs}:{ys}")
         # zoompan moves in whole pixels, so work at double size to keep the push smooth.
         fx, fy = (c.focus_x * m.width - x) / cw, (c.focus_y * m.height - y) / ch
         if c.path:
@@ -205,6 +279,9 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
         f += [f"scale={W * 2}:{H * 2}:flags=bicubic:out_range=tv",
               f"zoompan=z='{a}+({b - a:.4f})*on/{total}{punches(c, p.fps, head)}'"
               f":x='(iw-iw/zoom)*{fx:.4f}':y='(ih-ih/zoom)*{fy:.4f}':d=1:s={W}x{H}:fps={p.fps}"]
+    if c.mirror:
+        f.append("hflip")
+    f += shot_effect(c.effect, W, H)
     if c.reverse:  # played backwards: the frames, already at the video's size, in the opposite order
         f.append("reverse")
     f += ["setsar=1", "format=yuv420p"]
@@ -214,7 +291,8 @@ def video_filter(c: Clip, m: Media, p: EditPlan, head: int = 0, tail: int = 0, p
         f.append(f"fade=t=in:st={start:.3f}:d={fade:.3f}")
     if c.fade_out:
         f.append(f"fade=t=out:st={end - fade:.3f}:d={fade:.3f}")
-    return ",".join(f)
+    # A filter starting with a [label] begins a new chain of the graph (the effects that blend copies of the shot).
+    return "".join((";" if x.startswith("[") else ",") + x for x in f)[1:]
 
 
 def render_clip(c: Clip, src: Path, m: Media, p: EditPlan, out: Path, head: int = 0, tail: int = 0) -> None:
@@ -282,6 +360,22 @@ POP_WORDS, POP_LETTERS = 3, 16  # a "pop" caption shows at most this many words,
 HIGHLIGHT, STRONG = r"\1c&H4DD2FF&", r"\1c&H66FF7A&"  # the spoken word: yellow, or green in a highlight
 
 
+def lit(p: EditPlan, strong: bool) -> str:
+    """The colour of the word being said."""
+    if strong:
+        return STRONG
+    return rf"\1c{ass_colour(p.caption_highlight)}" if p.caption_highlight else HIGHLIGHT
+
+
+def caption_place(p: EditPlan) -> str:
+    """Where the user dragged the captions to, as a command; empty where they stay in their position."""
+    if p.caption_x is None and p.caption_y is None:
+        return ""
+    x = (p.caption_x if p.caption_x is not None else 0.5) * p.width
+    y = (p.caption_y if p.caption_y is not None else 0.5) * p.height
+    return rf"{{\an5\pos({x:.0f},{y:.0f})}}"
+
+
 def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
     """Place each caption on the output timeline, with the spoken word lit up."""
     spans, at = [], 0.0
@@ -303,28 +397,33 @@ def caption_lines(p: EditPlan) -> list[tuple[float, float, str]]:
     shown.sort(key=lambda s: s[0][0][0])
     if p.caption_style != "line":
         return pop_lines(p, shown, total)
-    out = []
+    out, place = [], caption_place(p)
     for i, (words, strong) in enumerate(shown):
         limit = shown[i + 1][0][0][0] if i + 1 < len(shown) else total
         last = min(words[-1][1] + 0.35, limit)
-        colour = STRONG if strong else HIGHLIGHT
+        colour = lit(p, strong)
         for j, (s, _, _) in enumerate(words):
             e = words[j + 1][0] if j + 1 < len(words) else last
             if e - s < 0.01:
                 continue
             text = " ".join(f"{{{colour}}}{escape(t)}{{\\r}}" if k == j else escape(t)
                             for k, (_, _, t) in enumerate(words))
-            out.append((s, e, text))
+            out.append((s, e, place + text))
     return out
 
 
 def pop_lines(p: EditPlan, shown, total: float) -> list[tuple[float, float, str]]:
     """Captions a few words at a time ("pop") or one word at a time ("word"), big and in capitals. Each group
     pops in as its first word is said, and the spoken word is lit up."""
+    from .lettering import font as library_font
     one = p.caption_style == "word"
     size = round(caption_px(p) * (1.45 if one else 1.2))
+    lib = library_font(p.caption_font)
     # Capitals in Arial bold are about 0.7 of their height wide: a group fits on one line of the picture.
-    letters = min(POP_LETTERS, max(7, int(p.width * 0.86 / (size * 0.7))))
+    wide = lib.wide * lib.grow * 1.25 if lib else 0.7
+    letters = min(POP_LETTERS, max(7, int(p.width * 0.86 / (size * wide))))
+    plain = ass_colour(p.caption_color) if p.caption_color else "&HFFFFFF&"
+    place = caption_place(p)
     groups = []  # (words, strong, end of the caption)
     for i, (words, strong) in enumerate(shown):
         limit = shown[i + 1][0][0][0] if i + 1 < len(shown) else total
@@ -341,16 +440,17 @@ def pop_lines(p: EditPlan, shown, total: float) -> list[tuple[float, float, str]
     for g, (words, strong, limit) in enumerate(groups):
         nxt = groups[g + 1][0][0][0] if g + 1 < len(groups) else total
         end = min(words[-1][1] + 0.35, limit, nxt)
-        colour = STRONG if strong else HIGHLIGHT
-        style = rf"\fs{size}\b1\bord{size * 0.08:.1f}\shad{size * 0.04:.1f}"
+        colour = lit(p, strong)
+        letter = lib.tags(size) if lib else rf"\fs{size}\b1"
+        style = rf"{letter}\bord{size * 0.08:.1f}\shad{size * 0.04:.1f}"
         for j, (s, _, _) in enumerate(words):
             e = words[j + 1][0] if j + 1 < len(words) else end
             if e - s < 0.01:
                 continue
             pop = r"\fscx72\fscy72\t(0,90,\fscx106\fscy106)\t(90,150,\fscx100\fscy100)" if j == 0 else ""
-            text = " ".join(f"{{{colour}}}{escape(t.upper())}{{\\1c&HFFFFFF&}}" if k == j else escape(t.upper())
+            text = " ".join(f"{{{colour}}}{escape(t.upper())}{{\\1c{plain}}}" if k == j else escape(t.upper())
                             for k, (_, _, t) in enumerate(words))
-            out.append((s, e, "{" + style + pop + "}" + text))
+            out.append((s, e, place + "{" + style + pop + "}" + text))
     return out
 
 
@@ -360,14 +460,78 @@ TITLE_FONTS = {"bold": ("Arial Black", -1, 0, 1, 1.0, 0.72), "elegant": ("Georgi
                "minimal": ("Segoe UI Light", 0, 0, 4, 0.9, 0.6)}
 
 
+BOXED = "\x01"  # a text line starting with this is drawn on a box: the renderer gives it the Box style
+
+
+def ass_colour(hex_: str) -> str:
+    """#rrggbb as the caption format writes it: &Hbbggrr&."""
+    h = hex_.lstrip("#")
+    return f"&H{h[4:6]}{h[2:4]}{h[0:2]}&".upper()
+
+
+def text_edge(effect: str, size: float, colour: str, thin: bool) -> str:
+    """What sets text off from the picture: a shadow, an outline, a glow of its own colour, a neon tube, a box."""
+    if effect == "auto":
+        effect = "glow_soft" if thin else "auto"
+    return {
+        # The classic lettering: a dark edge and a soft shadow; thin letters get a soft dark glow instead.
+        "auto": rf"\bord{size * 0.05:.1f}\shad{size * 0.04:.1f}\4a&H80&",
+        "glow_soft": rf"\bord{size * 0.05:.1f}\3a&H60&\blur{size * 0.08:.1f}\shad0",
+        "shadow": rf"\bord0\shad{size * 0.07:.1f}\4c&H000000&\4a&H50&",
+        "outline": rf"\bord{size * 0.08:.1f}\3c&H000000&\3a&H00&\shad0",
+        "glow": rf"\bord{size * 0.1:.1f}\3c{colour}\3a&H70&\blur{size * 0.14:.1f}\shad0",
+        "neon": rf"\bord{size * 0.07:.1f}\3c{colour}\3a&H30&\blur{size * 0.2:.1f}\shad0\1c&HFFFFFF&",
+        "box": rf"\bord{size * 0.28:.1f}\3c&H000000&\3a&H55&\shad0",
+        "none": r"\bord0\shad0",
+    }[effect]
+
+
+def text_motion(anim: str, x: float, y: float, s: float, e: float, W: int, H: int) -> str:
+    """How text comes on and goes off, as caption-file commands placed at (x, y)."""
+    span = round((e - s) * 1000)
+    fade = min(350, span // 4)
+    at = rf"\pos({x:.0f},{y:.0f})"
+    return {
+        "fade": rf"{at}\fad({fade},{fade})\fscx94\fscy94\t(0,{fade * 2},\fscx100\fscy100)",
+        "pop": rf"{at}\fad(60,{fade})\fscx40\fscy40\t(0,170,\fscx112\fscy112)\t(170,270,\fscx100\fscy100)",
+        "rise": rf"\move({x:.0f},{y + H * 0.05:.0f},{x:.0f},{y:.0f},0,450)\fad({fade},{fade})",
+        "slide": rf"\move({x - W * 0.25:.0f},{y:.0f},{x:.0f},{y:.0f},0,380)\fad(200,{fade})",
+        "typewriter": rf"{at}\fad(0,{fade})",
+        "zoom": rf"{at}\fad({fade},{fade})\fscx190\fscy190\blur8\t(0,420,0.6,\fscx100\fscy100\blur0)",
+        "blur": rf"{at}\fad({fade},{fade})\blur25\t(0,500,\blur0)",
+        "bounce": rf"\move({x:.0f},{y - H * 0.12:.0f},{x:.0f},{y:.0f},0,260)\fad(80,{fade})"
+                  rf"\t(260,340,\fscx112\fscy86)\t(340,460,\fscx100\fscy100)",
+        "none": at,
+    }[anim]
+
+
+def typed(lines: list[str], span: float) -> list[str]:
+    """Each letter appears in turn, as if typed, within the first third of the time the text shows (at most 1.6 s)."""
+    letters = sum(len(l) for l in lines)
+    step = min(1600, span * 1000 / 3) / max(letters, 1)
+    out, k = [], 0
+    for line in lines:
+        chars = []
+        for ch in line:
+            d = round(k * step)
+            chars.append(rf"{{\alpha&HFF&\t({d},{d + 1},\alpha&H00&)}}{ch}")
+            k += 1
+        out.append("".join(chars))
+    return out
+
+
 def title_lines(p: EditPlan) -> list[tuple[float, float, str]]:
-    """Every title as a line of the caption file: placed, sized to fit, fading in with a slight grow."""
+    """Every title as a line of the caption file: placed, sized to fit, in its lettering, coming on as chosen."""
     from .ai.titles import shown
-    font, bold, italic, spacing, scale, wide = TITLE_FONTS[p.title_style]
+    from .lettering import font as library_font
     short, tall = min(p.width, p.height), p.height > p.width
     out = []
     for t, s, e in shown(p):
-        want = short * (0.13 if tall else 0.11) * scale * (0.6 if t.kind == "text" else 1)
+        lib = library_font(t.font or p.title_font)
+        cfont, bold, italic, spacing, scale, wide = TITLE_FONTS[p.title_style]
+        if lib:
+            cfont, bold, italic, spacing, scale, wide = lib.family, 0, 0, 0, 1.0, lib.wide * lib.grow
+        want = short * (0.13 if tall else 0.11) * scale * (0.6 if t.kind == "text" else 1) * t.size
         fit = lambda letters: 0.88 * p.width / (max(letters, 1) * wide + spacing * letters / 40)
         words, lines = escape(t.text), [escape(t.text)]
         if fit(len(words)) < 0.8 * want and " " in words:
@@ -375,19 +539,24 @@ def title_lines(p: EditPlan) -> list[tuple[float, float, str]]:
             gaps = [i for i, ch in enumerate(words) if ch == " "]
             cut = min(gaps, key=lambda i: abs(i - len(words) / 2))
             lines = [words[:cut], words[cut + 1:]]
-        size = max(short * (0.06 if t.kind != "text" else 0.045), min(want, fit(max(map(len, lines)))))
+        size = max(short * (0.06 if t.kind != "text" else 0.045) * min(1, t.size), min(want, fit(max(map(len, lines)))))
         sub = max(short * 0.045, size * 0.5)
-        y = {"top": 0.2 if tall else 0.17, "middle": 0.5, "bottom": 0.7 if tall else 0.8}[t.position] * p.height
-        fade = min(350, round((e - s) * 1000 / 4))
-        # Thin letters get a soft glow instead of a hard outline, which looks dirty on them.
-        edge = (rf"\bord{size * 0.05:.1f}\shad{size * 0.04:.1f}\4a&H80&" if bold or italic
-                else rf"\bord{size * 0.05:.1f}\3a&H60&\blur{size * 0.08:.1f}\shad0")
-        tags = (rf"{{\an5\pos({p.width / 2:.0f},{y:.0f})\fn{font}\b{1 if bold else 0}\i{1 if italic else 0}"
-                rf"\fsp{spacing}\fs{size:.0f}{edge}"
-                rf"\fad({fade},{fade})\fscx94\fscy94\t(0,{fade * 2},\fscx100\fscy100)}}")
-        text = tags + r"\N".join(lines)
+        x = (t.x if t.x is not None else 0.5) * p.width
+        y = (t.y if t.y is not None else {"top": 0.2 if tall else 0.17, "middle": 0.5,
+                                          "bottom": 0.7 if tall else 0.8}[t.position]) * p.height
+        colour = ass_colour(t.color) if t.color else "&HFFFFFF&"
+        edge = text_edge(t.effect, size, colour, not (bold or italic or lib))
+        letters = lib.tags(size) if lib else rf"\fn{cfont}\b{1 if bold else 0}\i{1 if italic else 0}\fs{size:.0f}"
+        turn = rf"\frz{-t.angle:.1f}" if t.angle else ""
+        tags = (rf"{{\an5{text_motion(t.animation, x, y, s, e, p.width, p.height)}{letters}\fsp{spacing}"
+                rf"\1c{colour}{edge}{turn}}}")
+        if t.animation == "typewriter":
+            lines = typed(lines, e - s)
+        text = (BOXED if t.effect == "box" else "") + tags + r"\N".join(lines)
         if t.sub:
-            text += rf"\N{{\fs{sub:.0f}\b0\fsp{spacing + 1}\bord{sub * 0.06:.1f}}}" + escape(t.sub)
+            subtext = escape(t.sub)
+            subfont = rf"\fn{lib.family}\fs{sub * lib.grow:.0f}" if lib else rf"\fs{sub:.0f}"
+            text += rf"\N{{{subfont}\b0\fsp{spacing + 1}\bord{sub * 0.06:.1f}}}" + subtext
         out.append((s, e, text))
     return out
 
@@ -442,8 +611,14 @@ def lyric_lines(p: EditPlan, media: dict[str, Media] | None = None) -> list[tupl
     clips = [c for c in p.clips if c.enabled]
     spans = cut_times(p, clips)
     total = sum(frames_of(c, p.fps) for c in clips) / p.fps
+    from .lettering import font as library_font
     font, bold, wide, spacing = LYRIC_FONTS[p.lyric_style]
     swash, grow = swash_font()
+    lib = library_font(p.lyric_font)
+    if lib:  # the user's font for every word, the big word of an accent too; no flowing capitals
+        font, bold, wide, spacing = lib.family, int(lib.bold), lib.wide * lib.grow, 0
+        swash, grow = lib.family, 1.0
+    sized = (lambda n: n * lib.grow) if lib else (lambda n: n)
     colours = LYRIC_COLOURS[p.lyric_color]
     W, H, tall = p.width, p.height, p.height > p.width
     base = min(W, H) * (0.09 if tall else 0.1)
@@ -459,6 +634,8 @@ def lyric_lines(p: EditPlan, media: dict[str, Media] | None = None) -> list[tupl
             kind = "accent"  # one big word with the rest of the line small under it
         elif side in ("left", "right") and len(words) <= 5 and i % 2 == 0:
             kind = "stack"  # a word to a row, down the empty side
+        if p.lyric_x is not None or p.lyric_y is not None:
+            side = "center"  # every line sits where the user put it, so none is stacked down a side
         room = W * (0.42 if side in ("left", "right") else 0.84)
         colour = colours[i % len(colours)]
         edge = rf"\bord{base * 0.035:.1f}\3c&H000000&\3a&HA0&\shad0"
@@ -475,7 +652,7 @@ def lyric_lines(p: EditPlan, media: dict[str, Media] | None = None) -> list[tupl
             rest = " ".join(texts[1:])
             big = min(base * 2.7, room / max(1, len(texts[0]) * 0.45))
             small = min(small, room / max(1, len(rest) * 0.5))
-            body = (rf"{{\fn{swash if p.lyric_style == 'elegant' else font}\b{bold}\fs{big:.0f}\1c{ACCENT[p.lyric_color]}"
+            body = (rf"{{\fn{swash if p.lyric_style == 'elegant' or lib else font}\b{bold}\fs{sized(big):.0f}\1c{ACCENT[p.lyric_color]}"
                     rf"{reveal(0, '&H40&')}}}{texts[0]}\N")
             body += " ".join(rf"{{\fn{SMALL_FONT}\b0\fs{small:.0f}\1c&HFFFFFF&\fsp1{reveal(k)}}}{t}"
                              for k, t in enumerate(texts[1:], 1))
@@ -492,8 +669,8 @@ def lyric_lines(p: EditPlan, media: dict[str, Media] | None = None) -> list[tupl
                 words_in = []
                 for k in row:
                     t = texts[k]
-                    tag = rf"{{\fn{font}\b{bold}\fs{size:.0f}\fsp{spacing}\1c{colour}{reveal(k)}}}"
-                    if k == 0 and p.lyric_style == "elegant" and len(t) > 1 and "A" <= t[0] <= "Z":  # a flowing capital
+                    tag = rf"{{\fn{font}\b{bold}\fs{sized(size):.0f}\fsp{spacing}\1c{colour}{reveal(k)}}}"
+                    if not lib and k == 0 and p.lyric_style == "elegant" and len(t) > 1 and "A" <= t[0] <= "Z":  # a flowing capital
                         tag += rf"{{\fn{swash}\fs{size * grow:.0f}}}{t[0]}{{\fn{font}\fs{size:.0f}}}"
                         t = t[1:]
                     words_in.append(tag + t)
@@ -504,11 +681,26 @@ def lyric_lines(p: EditPlan, media: dict[str, Media] | None = None) -> list[tupl
                        "center": (5, W / 2, H * (0.58 if tall else 0.6)),
                        "under": (5, W / 2, H * (0.7 if tall else 0.76)),
                        "bottom": (2, W / 2, H * (0.78 if tall else 0.9))}[side]
+        if p.lyric_x is not None or p.lyric_y is not None:  # where the user dragged the lyrics to
+            align, x, y = 5, (p.lyric_x if p.lyric_x is not None else 0.5) * W, (p.lyric_y if p.lyric_y is not None else 0.5) * H
         drift = size * 0.25
         head = (rf"{{\an{align}\move({x:.0f},{y + drift:.0f},{x:.0f},{y:.0f},0,600){edge}"
                 rf"\fad(0,{fade})\q2}}")
         out.append((s, e, head + body))
     return out
+
+
+def copy_fonts(p: EditPlan, folder: Path) -> bool:
+    """The library fonts the plan's text uses, copied where the renderer finds them. False when it uses none."""
+    from .lettering import FILES, font
+    ids = {p.caption_font if p.show_captions else None, p.lyric_font if p.show_lyrics else None, p.title_font,
+           *(t.font for t in p.titles)}
+    used = [f for f in map(font, ids) if f]
+    if used:
+        folder.mkdir(exist_ok=True)
+        for f in used:
+            shutil.copyfile(FILES / f.file, folder / f.file)
+    return bool(used)
 
 
 def write_captions(p: EditPlan, path: Path, media: dict[str, Media] | None = None) -> bool:
@@ -527,17 +719,25 @@ WrapStyle: 0
 [V4+ Styles]
 Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
 Style: Default,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{size * 0.07:.1f},0,{align},{round(p.width * .07)},{round(p.width * .07)},{margin},1
+Style: Box,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H55000000,&H80000000,0,0,0,0,100,100,0,0,3,{size * 0.2:.1f},0,5,0,0,0,1
 
 [Events]
 Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """
+    from .lettering import font as library_font
+    lib = library_font(p.caption_font)
+    face, fsize, fbold = (lib.family, round(size * lib.grow), int(lib.bold)) if lib else ("Arial", size, -1)
+    colour = "&H00" + ass_colour(p.caption_color)[2:-1] if p.caption_color else "&H00FFFFFF"
+    head = head.replace(f"Style: Default,Arial,{size},&H00FFFFFF,", f"Style: Default,{face},{fsize},{colour},")
+    head = head.replace(f",&H80000000,-1,0,0,0,", f",&H80000000,{fbold},0,0,0,")
     lines = caption_lines(p) if p.show_captions and p.captions else []
     titles = title_lines(p)
     sung = lyric_lines(p, media)
     if not lines and not titles and not sung:
         return False
     body = "".join(f"Dialogue: 0,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in lines)
-    body += "".join(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in titles)
+    body += "".join(f"Dialogue: 1,{ass_time(s)},{ass_time(e)},{'Box' if t.startswith(BOXED) else 'Default'},,0,0,0,,"
+                    f"{t.removeprefix(BOXED)}\n" for s, e, t in titles)
     body += "".join(f"Dialogue: 2,{ass_time(s)},{ass_time(e)},Default,,0,0,0,,{t}\n" for s, e, t in sung)
     path.write_text(head + body, encoding="utf-8")
     return True
@@ -775,7 +975,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
             args, graph = ["-f", "concat", "-safe", 0, "-i", "list.txt"], ["[0:v]null[joined]", "[0:a]anull[sound]"]
         short, preset, crf, audio_rate = QUALITY[quality]
         bw, bh = pic_size(p)
-        graded = [f for f in (grade_filter(p.grade), LOOKS[p.look]) if f]
+        graded = [f for f in (grade_filter(p.grade), LOOKS[p.look], adjust_filter(p.adjust)) if f]
         if p.colour_from:  # black and white while the song builds; the colour comes in on the drop
             graded.insert(0, f"hue=s=0:enable='lt(t,{p.colour_from:.3f})'")
         dark = [*p.blackouts, *p.strobes]
@@ -788,7 +988,7 @@ def render(p: EditPlan, folder: Path, media: dict[str, Media], out: Path, progre
         if bh < p.height:  # widescreen bars: the strip sits in the middle of a black frame
             picture.append(f"pad={p.width}:{p.height}:0:{(p.height - bh) // 2 // 2 * 2}:black")
         if write_captions(p, work / "captions.ass", media):  # captions and titles go on after the look, so they keep their colours
-            picture.append("ass=captions.ass")
+            picture.append("ass=captions.ass" + (":fontsdir=fonts" if copy_fonts(p, work / "fonts") else ""))
         if short and min(p.width, p.height) > short:  # a smaller file to share: shrink after the captions
             k = short / min(p.width, p.height)
             picture.append(f"scale={even(p.width * k)}:{even(p.height * k)}:flags=bicubic")

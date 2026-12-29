@@ -14,6 +14,7 @@ from typing import Callable, Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
+from .. import lettering
 from ..schema import CaptionPosition, Clip, EditPlan, Media, Music, Options, TitleStyle, Zoom
 from ..validate import MAX_PHOTO, MIN_CLIP
 from . import montage as mt
@@ -61,12 +62,15 @@ class Revision(BaseModel):
     drop_titles: list[str] = []  # "opening", "ending", "all", or the words of one text, lowercased
     title_style: TitleStyle | None = None
     title_position: CaptionPosition | None = None
+    fonts: dict[str, str] = {}  # "titles", "captions", "lyrics" or "all": a font of the library
+    title_color: str | None = None
     unread: list[str] = []  # parts of the request nothing understood
 
     def empty(self) -> bool:
         s = self.settings
         return not (self.undo or self.changes or self.caption_step or self.music or self.sound or self.length_step
-                    or self.drop_titles or self.title_style or self.title_position or s.unsupported
+                    or self.drop_titles or self.title_style or self.title_position or self.fonts or self.title_color
+                    or s.unsupported
                     or any(getattr(s, k) not in (None, []) for k in Request.model_fields if k != "unsupported"))
 
 
@@ -206,6 +210,24 @@ def change(action: Action, tgt: dict, t: str) -> Change:
     return Change(action=action, **tgt)
 
 
+COLOURS = {"white": "#ffffff", "black": "#111111", "yellow": "#ffd400", "gold": "#f5c86b", "golden": "#f5c86b",
+           "red": "#ff3b3b", "pink": "#ff6ec8", "orange": "#ff8a1f", "green": "#3ddc84", "blue": "#3fa9ff",
+           "purple": "#a259ff", "cyan": "#2de2e6"}
+
+
+def read_font(c: str, rev: Revision) -> bool:
+    """A font of the library named for the titles, the captions, the lyrics, or all text: "captions in Bangers"."""
+    f = lettering.find(c)
+    if not f or not said(c, r"\bfonts?\b|\btype ?face\b|\bletter(ing|s)?\b|\btitles?\b|\bcaptions?\b|\bsubtitles?\b"
+                                r"|\blyrics?\b|\btext\b|\bwords\b|\bheading\b|\bwritten\b"):
+        return False
+    targets = [k for k, pattern in [("captions", r"\b(captions?|subtitles?)\b"), ("lyrics", r"\blyrics?\b"),
+                                    ("titles", r"\btitles?\b|\btext\b|\bheading\b")] if said(c, pattern)]
+    for t in targets or ["all"]:
+        rev.fonts[t] = f.id
+    return True
+
+
 def read_settings(c: str, rev: Revision) -> bool:
     """Captions, music, sound, colour and zooms are not parts of the video. True when the clause was one of them."""
     def take(r: Request):
@@ -216,7 +238,12 @@ def read_settings(c: str, rev: Revision) -> bool:
             elif v is not None:
                 setattr(rev.settings, k, v)
 
+    if read_font(c, rev):
+        return True
     if said(c, r"\btitles?\b|\bend (card|text|screen)\b|\btext overlays?\b|\ball (the )?text\b|\bon[\s-]screen text\b"):
+        m = re.search(r"\b(" + "|".join(COLOURS) + r")\b", c)
+        if m and said(c, r"\b(make|turn|colou?r|change|in)\b"):
+            rev.title_color = COLOURS[m.group(1)]
         for pattern, style in [(r"\b(elegant|classy|fancy|serif|italic|wedding|script)\b", "elegant"),
                                (r"\b(simple|minimal|clean|plain|thin|light)\b", "minimal"),
                                (r"\b(bold|strong|punchy|thick|heavy)\b", "bold")]:
@@ -229,7 +256,7 @@ def read_settings(c: str, rev: Revision) -> bool:
             rev.title_position = {"higher": "top", "up": "top", "lower": "bottom", "down": "bottom"}.get(
                 word, "middle" if word.startswith("cent") else word)
         if not (rev.title_style or rev.title_position or rev.drop_titles or rev.settings.title or rev.settings.end_text
-                or rev.settings.texts or rev.settings.unsupported):
+                or rev.settings.texts or rev.settings.unsupported or rev.title_color):
             rev.unread.append(c)
         return True
     if said(c, r"\b(later|earlier|next|previous|different|another|other) (part|bit|section) of the (song|music|track)"):
@@ -1070,8 +1097,10 @@ class Editing:
                 continue
             tt.add_text(p, x.text, x.at)
             self.done.append(f"added the text “{x.text}” at {clock(x.at)}")
-        if rev.title_style and rev.title_style != p.title_style:
-            p.title_style = rev.title_style
+        if rev.title_style and (rev.title_style != p.title_style or p.title_font or any(t.font for t in p.titles)):
+            p.title_style, p.title_font = rev.title_style, None
+            for t in p.titles:
+                t.font = None
             self.done.append(f"changed the titles to the {rev.title_style} lettering")
         elif rev.title_style:
             self.not_done.append(f"the titles already use the {rev.title_style} lettering")
@@ -1085,6 +1114,37 @@ class Editing:
                 self.done.append(f"moved the titles to the {rev.title_position}")
             else:
                 self.not_done.append(f"the titles are already at the {rev.title_position}")
+            for t in p.titles:  # a position asked for in words replaces one dragged by hand
+                t.x = t.y = None
+        if rev.title_color:
+            if p.titles:
+                for t in p.titles:
+                    t.color = rev.title_color
+                name = next(k for k, v in COLOURS.items() if v == rev.title_color)
+                self.done.append(f"made the titles {name}")
+            else:
+                self.not_done.append("there are no titles to colour")
+        for target, fid in rev.fonts.items():
+            f = lettering.LIBRARY[fid]
+            parts = []
+            if target in ("titles", "all") and p.titles:
+                p.title_font = fid
+                for t in p.titles:
+                    t.font = None
+                parts.append("titles")
+            if target in ("captions", "all") and p.captions and p.show_captions:
+                p.caption_font = fid
+                parts.append("captions")
+            if target in ("lyrics", "all") and p.show_lyrics:
+                p.lyric_font = fid
+                parts.append("lyrics")
+            if target == "titles" and not p.titles:
+                p.title_font = fid  # titles added later use it
+                parts.append("titles")
+            if parts:
+                self.done.append(f"set the {' and '.join(parts)} in {f.name}")
+            else:
+                self.not_done.append(f"{f.name}: there is no {'text' if target == 'all' else target} to set in it")
 
     def settings(self, rev: Revision) -> None:
         s, p = rev.settings, self.p
@@ -1657,7 +1717,10 @@ def carry(old: EditPlan, new: EditPlan, montage: bool) -> None:
     new.show_lyrics = old.show_lyrics and bool(new.lyrics)
     new.lyric_style, new.lyric_color = old.lyric_style, old.lyric_color
     new.lyric_position, new.lyric_reveal = old.lyric_position, old.lyric_reveal
-    new.title_style = old.title_style
+    new.title_style, new.title_font, new.adjust = old.title_style, old.title_font, old.adjust
+    new.caption_font, new.caption_color, new.caption_highlight = old.caption_font, old.caption_color, old.caption_highlight
+    new.caption_x, new.caption_y = old.caption_x, old.caption_y
+    new.lyric_font, new.lyric_x, new.lyric_y = old.lyric_font, old.lyric_x, old.lyric_y
     tt.retarget(old, new)
     new.caption_size, new.caption_position, new.show_captions = old.caption_size, old.caption_position, old.show_captions
     new.caption_style, new.clean_sound, new.duck, new.sound_effects = (old.caption_style, old.clean_sound, old.duck,

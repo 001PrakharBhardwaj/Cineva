@@ -207,6 +207,13 @@ function start(files: File[], o: Options): Promise<Project> {
   const name = o.title?.trim() || files[0]?.name.replace(/\.[^.]+$/, '') || 'New video'
   const plan = from.template()
   if (o.look) plan.look = o.look
+  // The visitor's own titles and fonts, so the choices on the form show in the editor.
+  const opening = plan.titles.find((t) => t.kind === 'opening')
+  if (o.title?.trim() && opening) Object.assign(opening, { text: o.title.trim(), sub: o.subtitle?.trim() || null })
+  if (o.title_style) plan.title_style = o.title_style
+  plan.title_font = o.title_font ?? null
+  plan.caption_font = o.caption_font ?? null
+  plan.lyric_font = o.lyric_font ?? null
   if (o.letterbox ?? o.preset === 'cinematic') plan.letterbox = true
   if (montage && (o.energy_cuts ?? o.preset === 'cinematic')) plan.blackouts = [[6.2, 6.7]]
   if (sung && o.lyrics_text?.trim()) {  // the visitor's own lines, spread over the song

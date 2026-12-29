@@ -166,6 +166,7 @@ def finished(plan: EditPlan, r: Request | None, o: Options, found: dict) -> Edit
     if o.caption_size and o.mode == "talking" and not o.reference:
         plan.caption_size = o.caption_size
     plan.title_style = o.title_style or presets.lettering(o.preset)
+    plan.title_font, plan.caption_font, plan.lyric_font = o.title_font, o.caption_font, o.lyric_font
     if o.title and o.title.strip():
         set_title(plan, "opening", o.title.strip(), (o.subtitle or "").strip() or None)
     if o.end_text and o.end_text.strip():

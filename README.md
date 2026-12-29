@@ -158,15 +158,25 @@ The AI never makes the video itself. It only helps write the plan, and the plan 
   waveform of the song lets you choose "Cineva chooses", "From the start" or drag a box to any part and listen to it
   first. Ask for "start the song at 1:05", "use the chorus" or "use the song from the beginning"; afterwards the
   editor's Sound tab has Earlier part, Later part, Best part, From the start and a start time
+- [x] 7.10 Fonts, text anywhere, adjustments and shot effects. A library of 41 free fonts comes with Cineva (bold,
+  clean, elegant, script, handwritten, fun, retro and Hindi), in backend/app/fonts with their licences. A font picker
+  shows each in your own words, for titles, captions and lyrics, on the form and in the editor; "captions in Bangers"
+  works as a request too. Each title or text has its own font, colour, size, tilt, style (shadow, outline, glow, neon,
+  box) and way of coming on (fade, pop, rise, slide, typewriter, zoom, blur, bounce). "Move text" lets you drag
+  titles, captions and lyrics anywhere on the picture. The Picture tab adds Adjust sliders (exposure, contrast,
+  saturation, vibrance, warmth, tint, highlights, shadows, fade, sharpen, vignette, grain), and every shot can have
+  its own effect (black and white, sepia, dreamy, RGB split, duotone, blur, pixelate, negative, mirror), be flipped,
+  or be shown whole over a blurred copy of itself instead of cropped
 
 ## Known limits
 
 - The speech model often leaves out "um" and "uh". One it doesn't write down can't be cut automatically.
 - HDR phone videos may look pale. Turn HDR off in the phone's camera settings for now.
-- Captions use Arial; titles use Arial Black, Georgia or Segoe UI Light. Other scripts rely on the fonts Windows has
-  installed.
-- Titles are written words only: no logos, stickers or animated text beyond a fade and a slight grow. Words for a title
-  must be in quotes in a request (or after "titled"), so the editor never mistakes them for instructions.
+- Text is written words only: no logos or stickers. Words for a title must be in quotes in a request (or after
+  "titled"), so the editor never mistakes them for instructions. Hindi in Devanagari needs one of the Hindi fonts
+  (or Poppins or Teko); the other library fonts have Latin letters only.
+- The preview of dragged text and of Adjust sliders is close but drawn by the browser; the updated video shows it
+  exactly.
 - Montages judge shots by picture quality only (sharpness, light, shake, faces). They don't yet know *what* is in a shot,
   so they can't tell a sunset from a car park. That needs a vision model in Ollama, which is a later step.
 - Montages have no captions, and speech in the clips is not transcribed.

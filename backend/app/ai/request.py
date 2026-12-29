@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..schema import (Aspect, CaptionPosition, CaptionSize, CaptionStyle, EditPlan, Look, LyricColor, LyricPosition,
                       Intensity, LyricReveal, LyricStyle, Options, Pace, Preset, TransitionStyle)
+from .. import lettering
 from . import presets
 from .speed import FREEZE
 from .titles import TimedText, add_text, clock, extract, set_title
@@ -50,6 +51,8 @@ class Request(BaseModel):
     song_part: Literal["best", "start"] | None = Field(None, description="Which part of the song: its best part "
                                                        "(chorus, drop) or its beginning")
     song_start: float | None = Field(None, ge=0, le=3600, description="Second of the song where the video starts")
+    font: str | None = Field(None, max_length=40, description="A font for the text, by its name")
+    font_on: Literal["all", "titles", "captions", "lyrics"] | None = None
     freeze_end: bool | None = Field(None, description="Freeze the last frame at the end")
     speed: float | None = Field(None, ge=0.5, le=2, description="Play the whole video faster or slower, such as 1.5")
     caption_style: CaptionStyle | None = Field(None, description="line = the sentence; pop = a few big words at a "
@@ -151,6 +154,10 @@ def said(text: str, pattern: str) -> bool:
     return re.search(pattern, text) is not None
 
 
+FONT_WORDS = (r"\bfonts?\b|\btype ?face\b|\bletter(ing|s)?\b|\btitles?\b|\bcaptions?\b|\bsubtitles?\b|\blyrics?\b"
+              r"|\btext\b|\bheading\b|\bwritten\b")
+
+
 def rules_request(prompt: str) -> Request:
     # Words to show on screen first, as typed. They are then taken out, so a title such as
     # "Fast and Furious" is never read as asking for a fast pace.
@@ -216,6 +223,11 @@ def rules_request(prompt: str) -> Request:
     if said(t, r"(start|open|begin)\w* with (the|my|our)? ?(best|strongest|most \w+)|best (shot|moment|part|clip) first|\bhook\b|strong (opening|start)"):
         r.open_with_best = True
     speeds(t, r, no)
+    named = lettering.find(t)
+    if named and said(t, FONT_WORDS):
+        r.font = named.id
+        r.font_on = next((k for k, pattern in [("captions", r"\b(captions?|subtitles?)\b"), ("lyrics", r"\blyrics?\b"),
+                                               ("titles", r"\btitles?\b|\bheading\b")] if said(t, pattern)), "all")
     for pattern, what in NOT_YET:
         if said(t, pattern) and what not in r.unsupported:
             r.unsupported.append(what)
@@ -414,6 +426,15 @@ def finish(plan: EditPlan, r: Request) -> EditPlan:
     if r.speed and r.speed != 1:
         for c in plan.clips:
             c.speed, c.speed_to = r.speed, None
+    named = lettering.LIBRARY.get(r.font or "") or lettering.find(r.font or "")
+    if named:
+        on = r.font_on or "all"
+        if on in ("all", "titles"):
+            plan.title_font = named.id
+        if on in ("all", "captions"):
+            plan.caption_font = named.id
+        if on in ("all", "lyrics"):
+            plan.lyric_font = named.id
     return plan
 
 
@@ -515,6 +536,9 @@ def describe(r: Request, mode: Literal["talking", "montage"]) -> list[str]:
                      if r.lyrics else "no lyrics")
     if r.freeze_end:
         parts.append("a freeze frame at the end")
+    named = lettering.LIBRARY.get(r.font or "")
+    if named:
+        parts.append(f"{'text' if (r.font_on or 'all') == 'all' else r.font_on} in the {named.name} font")
     if r.speed:
         parts.append("normal speed" if r.speed == 1 else f"played at {r.speed:g}× speed")
     if r.caption_style:

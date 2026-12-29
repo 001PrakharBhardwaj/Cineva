@@ -38,6 +38,9 @@ export type Options = {
   subtitle?: string | null
   end_text?: string | null
   title_style?: TitleStyle | null
+  title_font?: string | null
+  caption_font?: string | null
+  lyric_font?: string | null
   reference_name?: string | null
 }
 export type CaptionStyle = 'line' | 'pop' | 'word'
@@ -45,10 +48,39 @@ export const CAPTION_STYLES: [CaptionStyle, string][] = [['line', 'Whole sentenc
   ['word', 'One word at a time']]
 export type TitleStyle = 'bold' | 'elegant' | 'minimal'
 export const LETTERING: [TitleStyle, string][] = [['bold', 'Bold'], ['elegant', 'Elegant'], ['minimal', 'Thin and simple']]
+export type TextAnimation = 'fade' | 'pop' | 'rise' | 'slide' | 'typewriter' | 'zoom' | 'blur' | 'bounce' | 'none'
+export type TextEffect = 'auto' | 'shadow' | 'outline' | 'glow' | 'neon' | 'box' | 'none'
 export type Title = {
   id: string; kind: 'opening' | 'ending' | 'text'; text: string; sub: string | null
   clip: string | null; offset: number; seconds: number; position: 'bottom' | 'middle' | 'top'
+  font?: string | null; color?: string | null; size?: number; x?: number | null; y?: number | null; angle?: number
+  animation?: TextAnimation; effect?: TextEffect
 }
+export const TEXT_ANIMATIONS: [TextAnimation, string][] = [['fade', 'Fade in'], ['pop', 'Pop'], ['rise', 'Rise up'],
+  ['slide', 'Slide in'], ['typewriter', 'Typewriter'], ['zoom', 'Zoom in'], ['blur', 'Blur in'], ['bounce', 'Bounce'], ['none', 'None']]
+export const TEXT_EFFECTS: [TextEffect, string][] = [['auto', 'Soft shadow'], ['outline', 'Outline'], ['shadow', 'Drop shadow'],
+  ['glow', 'Glow'], ['neon', 'Neon'], ['box', 'Box'], ['none', 'Plain']]
+export const SWATCHES = ['#ffffff', '#111111', '#ffd400', '#f5c86b', '#ff8a1f', '#ff3b3b', '#ff6ec8', '#a259ff', '#3fa9ff', '#2de2e6', '#3ddc84']
+/** A font of Cineva's library: id, name, group, file; em is the browser's size for the renderer's, cap a capital's height. */
+export type FontInfo = { id: string; name: string; group: string; file: string; em: number; cap: number; wide: number; hindi: boolean }
+export const fontUrl = (f: FontInfo) => (DEMO ? `fonts/${f.file}` : `/api/fonts/${f.file}`)
+export type ShotEffect = 'none' | 'black_and_white' | 'sepia' | 'rgb_split' | 'dreamy' | 'blur' | 'pixelate' | 'negative' | 'duotone' | 'mirror'
+export const SHOT_EFFECTS: [ShotEffect, string][] = [['none', 'No effect'], ['black_and_white', 'Black and white'], ['sepia', 'Sepia'],
+  ['dreamy', 'Dreamy'], ['rgb_split', 'RGB split'], ['duotone', 'Duotone'], ['blur', 'Blur'], ['pixelate', 'Pixelate'],
+  ['negative', 'Negative'], ['mirror', 'Mirror']]
+export type Fit = 'fill' | 'blur' | 'black'
+export const FITS: [Fit, string][] = [['fill', 'Fill the frame'], ['blur', 'Whole, blurred behind'], ['black', 'Whole, black bars']]
+export type Adjust = {
+  exposure: number; contrast: number; saturation: number; vibrance: number; warmth: number; tint: number
+  highlights: number; shadows: number; fade: number; sharpen: number; vignette: number; grain: number
+}
+export const NO_ADJUST: Adjust = { exposure: 0, contrast: 0, saturation: 0, vibrance: 0, warmth: 0, tint: 0, highlights: 0,
+  shadows: 0, fade: 0, sharpen: 0, vignette: 0, grain: 0 }
+/** The adjustment sliders: key, name, and whether they go below 0. */
+export const ADJUSTMENTS: [keyof Adjust, string, boolean][] = [['exposure', 'Exposure', true], ['contrast', 'Contrast', true],
+  ['saturation', 'Saturation', true], ['vibrance', 'Vibrance', true], ['warmth', 'Warmth', true], ['tint', 'Tint', true],
+  ['highlights', 'Highlights', true], ['shadows', 'Shadows', true], ['fade', 'Fade', false], ['sharpen', 'Sharpen', false],
+  ['vignette', 'Vignette', false], ['grain', 'Grain', false]]
 export type Preset = 'none' | 'travel' | 'vlog' | 'birthday' | 'promo' | 'highlights' | 'viral' | 'lyric' | 'cinematic'
 /** What a preset chooses for one kind of video. */
 export type PresetChoices = Partial<Pick<Options, 'pace' | 'transitions' | 'look' | 'beat_zooms' | 'open_with_best' |
@@ -87,6 +119,7 @@ export type Clip = {
   volume: number; fade_in: boolean; fade_out: boolean
   transition: Transition; transition_seconds: number; punches: number[]
   speed: number; speed_to: number | null; hold: number; steady: boolean; path: [number, number, number][]; reverse: boolean
+  mirror?: boolean; effect?: ShotEffect; fit?: Fit
 }
 /** Seconds of footage a clip shows, as they last in the finished video, before any freeze. */
 export const played = (c: Clip) => (c.end - c.start) / (c.speed_to ? (c.speed + c.speed_to) / 2 : c.speed)
@@ -118,6 +151,9 @@ export type Plan = {
   lyric_position: LyricPosition; lyric_reveal: 'word' | 'line'
   letterbox: boolean; blackouts: [number, number][]; intensity: Intensity; glow: boolean
   flashes: number[]; jolts: number[]; strobes: [number, number][]; leaks: number[]; colour_from: number | null
+  title_font?: string | null; caption_font?: string | null; caption_color?: string | null; caption_highlight?: string | null
+  caption_x?: number | null; caption_y?: number | null; lyric_font?: string | null; lyric_x?: number | null; lyric_y?: number | null
+  adjust?: Adjust
 }
 export type SavedPlan = { number: number; plan: Plan; history: { number: number; created: string; label: string | null }[] }
 export type System = {

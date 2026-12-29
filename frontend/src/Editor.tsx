@@ -1,9 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
-  api, CAPTION_STYLES, DEMO, INTENSITIES, media, LETTERING, LOOKS, LYRIC_COLORS, LYRIC_POSITIONS, LYRIC_STYLES, TRANSITIONS, seconds, size,
-  type Caption, type CaptionStyle, type Clip, type ExportFile, type Lyric,
-  type Look, type Plan, type Project, type Quality, type SavedPlan, type Shape, type Title, type TitleStyle, type TransitionStyle,
+  ADJUSTMENTS, api, CAPTION_STYLES, DEMO, FITS, INTENSITIES, media, LETTERING, LOOKS, LYRIC_COLORS, LYRIC_POSITIONS, LYRIC_STYLES,
+  NO_ADJUST, SHOT_EFFECTS, TRANSITIONS, seconds, size,
+  type Adjust, type Caption, type CaptionStyle, type Clip, type ExportFile, type Fit, type Lyric,
+  type Look, type Plan, type Project, type Quality, type SavedPlan, type Shape, type ShotEffect, type Title, type TitleStyle, type TransitionStyle,
 } from './api'
+import { onScreen, titleTimes } from './onscreen'
+import { ColourPicker, FontPicker, TextLayer, TextLook } from './text'
 import { clock, Group, Icon, Segmented, Switch } from './ui'
 
 const time = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
@@ -24,6 +27,45 @@ const LOOK_CSS: Record<Look, string> = {
   teal_orange: 'contrast(1.1) saturate(1.15) hue-rotate(-8deg) sepia(.15)',
   neon: 'contrast(1.15) saturate(1.3) brightness(.9) hue-rotate(-12deg)',
   teal_night: 'contrast(1.18) saturate(.7) brightness(.88) hue-rotate(12deg) sepia(.08)',
+}
+
+/** Roughly how adjustments look, as a browser filter: to preview a change before the video is made again. Given the
+ *  adjustments the video already has, only the difference is shown. */
+function adjustCss(a: Adjust | undefined, was?: Adjust): string {
+  const n = { ...NO_ADJUST, ...a }, o = { ...NO_ADJUST, ...was }
+  const d = (k: keyof Adjust) => n[k] - o[k]
+  const parts = [
+    d('exposure') && `brightness(${(1 + d('exposure') * 0.45).toFixed(2)})`,
+    (d('contrast') || d('fade')) && `contrast(${(1 + d('contrast') * 0.45 - d('fade') * 0.25).toFixed(2)})`,
+    (d('saturation') || d('vibrance')) && `saturate(${Math.max(0, 1 + d('saturation') + d('vibrance') * 0.5).toFixed(2)})`,
+    d('warmth') > 0 && `sepia(${(d('warmth') * 0.35).toFixed(2)})`,
+    d('warmth') < 0 && `hue-rotate(${(d('warmth') * -14).toFixed(0)}deg)`,
+    d('tint') && `hue-rotate(${(d('tint') * -10).toFixed(0)}deg)`,
+    (d('shadows') || d('highlights')) && `brightness(${(1 + (d('shadows') + d('highlights')) * 0.08).toFixed(2)})`,
+  ].filter(Boolean)
+  return parts.join(' ') || 'none'
+}
+
+/** The user's own colour and picture adjustments, as sliders. */
+function Adjustments({ plan, setPlan }: { plan: Plan; setPlan: (p: Plan) => void }) {
+  const a = { ...NO_ADJUST, ...plan.adjust }
+  const any = ADJUSTMENTS.some(([k]) => a[k])
+  return (
+    <Group title="Adjust" icon="sliders" aside={any ? <button className="small" onClick={() => setPlan({ ...plan, adjust: NO_ADJUST })}>Reset</button> : undefined}>
+      <div className="adjust">
+        {ADJUSTMENTS.map(([k, name, both]) => (
+          <label key={k} className="row slider">
+            <span className="field-label">{name}</span>
+            <input type="range" min={both ? -1 : 0} max={1} step={0.05} value={a[k]} aria-label={name}
+              className={both ? 'centred' : ''} onDoubleClick={() => setPlan({ ...plan, adjust: { ...a, [k]: 0 } })}
+              onChange={(e) => setPlan({ ...plan, adjust: { ...a, [k]: Number(e.target.value) } })} />
+            <output>{a[k] > 0 && both ? '+' : ''}{Math.round(a[k] * 100)}</output>
+          </label>
+        ))}
+      </div>
+      <small className="hint">On top of the colour look. Double-click a slider to set it back. The preview is close; the video shows it exactly once updated.</small>
+    </Group>
+  )
 }
 
 /** The song's lines in the video: shown or not, their lettering, colour and place, and each line's words. */
@@ -48,8 +90,11 @@ function Lyrics({ plan, setPlan, length }: { plan: Plan; setPlan: (p: Plan) => v
       {plan.show_lyrics && (
         <>
           <span className="field-label">Lettering</span>
-          <Segmented label="Lyric lettering" value={plan.lyric_style} options={LYRIC_STYLES}
-            onChange={(v) => setPlan({ ...plan, lyric_style: v })} />
+          <Segmented label="Lyric lettering" value={plan.lyric_font ? ('' as Plan['lyric_style']) : plan.lyric_style} options={LYRIC_STYLES}
+            onChange={(v) => setPlan({ ...plan, lyric_style: v, lyric_font: null })} />
+          <span className="field-label">Or a font</span>
+          <FontPicker value={plan.lyric_font} onChange={(lyric_font) => setPlan({ ...plan, lyric_font })}
+            sample={plan.lyrics[0] ? text(plan.lyrics[0]) : ''} none="The lettering above" label="Lyric font" />
           <span className="field-label">Colour</span>
           <div className="colour-dots" role="radiogroup" aria-label="Lyric colour">
             {LYRIC_COLORS.map(([v, name, css]) => (
@@ -58,10 +103,12 @@ function Lyrics({ plan, setPlan, length }: { plan: Plan; setPlan: (p: Plan) => v
             ))}
           </div>
           <span className="field-label">Place</span>
-          <select aria-label="Where the lyrics go" value={plan.lyric_position}
-            onChange={(e) => setPlan({ ...plan, lyric_position: e.target.value as Plan['lyric_position'] })}>
+          <select aria-label="Where the lyrics go" value={plan.lyric_x != null || plan.lyric_y != null ? 'hand' : plan.lyric_position}
+            onChange={(e) => setPlan({ ...plan, lyric_position: e.target.value as Plan['lyric_position'], lyric_x: null, lyric_y: null })}>
+            {(plan.lyric_x != null || plan.lyric_y != null) && <option value="hand" disabled>Where you dragged them</option>}
             {LYRIC_POSITIONS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
           </select>
+          <small className="hint">Or drag the lyrics on the video with “Move text”.</small>
           <span className="field-label">They appear</span>
           <Segmented label="How lyrics appear" value={plan.lyric_reveal} options={[['word', 'Word by word'], ['line', 'A line at a time']]}
             onChange={(v) => setPlan({ ...plan, lyric_reveal: v })} />
@@ -161,13 +208,17 @@ function spans(plan: Plan): Span[] {
 }
 
 /** Titles and text on the picture. Text sits on the shot shown when it was added, and moves with it. */
-function Titles({ plan, setPlan, now }: { plan: Plan; setPlan: (p: Plan) => void; now: () => number }) {
+function Titles({ plan, setPlan, now, place }: {
+  plan: Plan; setPlan: (p: Plan) => void; now: () => number; place: (at: number) => void
+}) {
   const parts = spans(plan)
   const total = parts.length ? parts[parts.length - 1].end : 0
+  const [open, setOpen] = useState<string | null>(null)
   const fresh = () => { let n = 1; while (plan.titles.some((t) => t.id === `x${n}`)) n++; return `x${n}` }
   const put = (titles: Title[]) => setPlan({ ...plan, titles })
   const edit = (t: Title, change: Partial<Title>) => put(plan.titles.map((x) => (x.id === t.id ? { ...x, ...change } : x)))
   const main = (kind: 'opening' | 'ending') => plan.titles.find((t) => t.kind === kind)
+  const times = Object.fromEntries(titleTimes(plan, parts).map(([t, s]) => [t.id, s]))
   function setMain(kind: 'opening' | 'ending', text: string) {
     const old = main(kind)
     if (old) put(text ? plan.titles.map((x) => (x === old ? { ...x, text } : x)) : plan.titles.filter((x) => x !== old))
@@ -179,29 +230,57 @@ function Titles({ plan, setPlan, now }: { plan: Plan; setPlan: (p: Plan) => void
     const span = parts.find((x) => x.start <= at && at < x.end) ?? parts[parts.length - 1]
     if (!span) return
     const position = plan.show_captions && plan.captions.length ? (plan.caption_position === 'bottom' ? 'top' : 'bottom') : 'middle'
-    put([...plan.titles, { id: fresh(), kind: 'text', text: 'Your text', sub: null, clip: span.id,
+    const id = fresh()
+    put([...plan.titles, { id, kind: 'text', text: 'Your text', sub: null, clip: span.id,
       offset: Math.round((at - span.start) * 100) / 100, seconds: 2.5, position }])
+    setOpen(id)
   }
   const when = (t: Title) => { const x = parts.find((p) => p.id === t.clip); return x ? x.start + t.offset : null }
   const opening = main('opening'), ending = main('ending')
   const texts = plan.titles.filter((t) => t.kind === 'text').sort((a, b) => (when(a) ?? 1e9) - (when(b) ?? 1e9))
+  /** The buttons beside a title: its look, and placing it on the video at a moment it shows. */
+  const tools = (t: Title) => (
+    <span className="title-tools">
+      <button type="button" className={'icon-btn' + (open === t.id ? ' on' : '')} aria-expanded={open === t.id} title="Font, colour, size, animation"
+        aria-label={`Style of “${t.text}”`} onClick={() => setOpen(open === t.id ? null : t.id)}><Icon name="palette" size={15} /></button>
+      {t.id in times && (
+        <button type="button" className="icon-btn" title="Show it on the video and drag it where you want" aria-label={`Place “${t.text}” on the video`}
+          onClick={() => place(times[t.id] + Math.min(0.6, t.seconds / 2))}><Icon name="sliders" size={15} /></button>
+      )}
+    </span>
+  )
+  const look = (t: Title) => open === t.id && <TextLook title={t} change={(c) => edit(t, c)} sample={t.text} />
   return (
     <>
       <Group title="Titles" icon="text">
         <div className="stack">
           <label>Opening title
-            <input maxLength={80} value={opening?.text ?? ''} placeholder="None" onChange={(e) => setMain('opening', e.target.value)} />
+            <span className="with-tools">
+              <input maxLength={80} value={opening?.text ?? ''} placeholder="None" onChange={(e) => setMain('opening', e.target.value)} />
+              {opening && tools(opening)}
+            </span>
           </label>
+          {opening && look(opening)}
           <label>Line under it
             <input maxLength={80} value={opening?.sub ?? ''} placeholder="None" disabled={!opening}
               onChange={(e) => opening && edit(opening, { sub: e.target.value || null })} />
           </label>
           <label>Closing words
-            <input maxLength={80} value={ending?.text ?? ''} placeholder="None" onChange={(e) => setMain('ending', e.target.value)} />
+            <span className="with-tools">
+              <input maxLength={80} value={ending?.text ?? ''} placeholder="None" onChange={(e) => setMain('ending', e.target.value)} />
+              {ending && tools(ending)}
+            </span>
           </label>
+          {ending && look(ending)}
           <div>
-            <span className="field-label">Lettering</span>
-            <Segmented label="Lettering" value={plan.title_style} options={LETTERING} onChange={(v) => setPlan({ ...plan, title_style: v as TitleStyle })} />
+            <span className="field-label">Lettering of every title</span>
+            <Segmented label="Lettering" value={plan.title_font ? ('' as TitleStyle) : plan.title_style} options={LETTERING}
+              onChange={(v) => setPlan({ ...plan, title_style: v as TitleStyle, title_font: null })} />
+          </div>
+          <div>
+            <span className="field-label">Or a font for every title</span>
+            <FontPicker value={plan.title_font} onChange={(title_font) => setPlan({ ...plan, title_font })}
+              sample={opening?.text ?? texts[0]?.text ?? ''} none="The lettering above" label="Title font" />
           </div>
         </div>
       </Group>
@@ -212,16 +291,27 @@ function Titles({ plan, setPlan, now }: { plan: Plan; setPlan: (p: Plan) => void
             {texts.map((t) => {
               const at = when(t)
               return (
-                <li key={t.id} className={at == null ? 'cut' : ''}>
-                  <span className="time">{at == null ? 'hidden' : time(at)}</span>
-                  <input maxLength={80} value={t.text} aria-label="Text" onChange={(e) => edit(t, { text: e.target.value })} />
-                  <select aria-label="Where on the picture" value={t.position} onChange={(e) => edit(t, { position: e.target.value as Title['position'] })}>
-                    <option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option>
-                  </select>
-                  <select aria-label="How long" value={t.seconds} onChange={(e) => edit(t, { seconds: Number(e.target.value) })}>
-                    {[1.5, 2.5, 4, 6].map((n) => <option key={n} value={n}>{n} s</option>)}
-                  </select>
-                  <button className="icon-btn" aria-label={`Remove “${t.text}”`} onClick={() => put(plan.titles.filter((x) => x !== t))}><Icon name="x" size={15} /></button>
+                <li key={t.id} className={(at == null ? 'cut' : '') + (open === t.id ? ' open' : '')}>
+                  <div className="text-row">
+                    <span className="time">{at == null ? 'hidden' : time(at)}</span>
+                    <input maxLength={80} value={t.text} aria-label="Text" onChange={(e) => edit(t, { text: e.target.value })} />
+                    <select aria-label="How long" value={t.seconds} onChange={(e) => edit(t, { seconds: Number(e.target.value) })}>
+                      {[...new Set([1.5, 2.5, 4, 6, t.seconds])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} s</option>)}
+                    </select>
+                    {tools(t)}
+                    <button className="icon-btn" aria-label={`Remove “${t.text}”`} onClick={() => put(plan.titles.filter((x) => x !== t))}><Icon name="x" size={15} /></button>
+                  </div>
+                  {open === t.id && (
+                    <>
+                      <label className="row"><span className="field-label">Where</span>
+                        <select aria-label="Where on the picture" value={t.x != null || t.y != null ? 'hand' : t.position}
+                          onChange={(e) => edit(t, { position: e.target.value as Title['position'], x: null, y: null })}>
+                          {(t.x != null || t.y != null) && <option value="hand" disabled>Where you dragged it</option>}
+                          <option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option>
+                        </select></label>
+                      {look(t)}
+                    </>
+                  )}
                 </li>
               )
             })}
@@ -267,37 +357,11 @@ function Timeline({ parts, now, selected, pick, thumb, montage, names, captions 
   )
 }
 
-const TITLE_FONT = { bold: '"Arial Black", sans-serif', elegant: 'Georgia, serif', minimal: '"Segoe UI Light", "Segoe UI", sans-serif' }
-
-/** The website demo's player. It has no footage: a plain screen stands in for the video, and the captions and titles
- *  show on it in time as the playhead moves, so the controls can be tried. */
-/** The demo's picture of the lyric being sung: its words appear as they are reached. */
-function DemoLyric({ plan, now, side }: { plan: Plan; now: number; side: string }) {
-  const t = now + (plan.music?.start ?? 0)
-  const i = plan.lyrics.findIndex((l, k) => {
-    const next = plan.lyrics[k + 1]
-    return l.words[0].start - 0.12 <= t && t < Math.min(l.words[l.words.length - 1].end + 0.9, next ? next.words[0].start - 0.15 : Infinity)
-  })
-  if (i < 0) return null
-  const line = plan.lyrics[i]
-  const where = plan.lyric_position === 'auto' ? side : plan.lyric_position
-  const colours: Record<string, string[]> = { mix: ['#fff', '#ff6ec8'], white: ['#fff'], pink: ['#ff6ec8'], gold: ['#f5c86b'], blue: ['#7fd2ff'] }
-  const list = colours[plan.lyric_color]
-  const font = plan.lyric_style === 'bold' ? '"Arial Black", sans-serif' : plan.lyric_style === 'minimal' ? '"Segoe UI Light", sans-serif' : 'Georgia, serif'
-  return (
-    <p className={`demo-lyric ${where}`} style={{ color: list[i % list.length], fontFamily: font }}>
-      {line.words.map((w, k) => (
-        <span key={k} className={plan.lyric_reveal === 'line' || w.start <= t ? 'on' : ''}>
-          {plan.lyric_style === 'bold' ? w.text.toUpperCase() : w.text}{' '}
-        </span>
-      ))}
-    </p>
-  )
-}
-
-function DemoPlayer({ plan, parts, now, setNow, original, name, label }: {
-  plan: Plan; parts: Span[]; now: number; setNow: Dispatch<SetStateAction<number>>; original: Original | null; name: string
-  label: (c: Clip) => string
+/** The website demo's player. It has no footage: a plain screen stands in for the video, and the captions, titles and
+ *  lyrics show on it in time as the playhead moves, and can be dragged anywhere on it, so the controls can be tried. */
+function DemoPlayer({ plan, setPlan, parts, now, setNow, original, name, label }: {
+  plan: Plan; setPlan: (p: Plan) => void; parts: Span[]; now: number; setNow: Dispatch<SetStateAction<number>>; original: Original | null
+  name: string; label: (c: Clip) => string
 }) {
   const [playing, setPlaying] = useState(false)
   const total = parts.length ? parts[parts.length - 1].end : 0
@@ -318,43 +382,17 @@ function DemoPlayer({ plan, parts, now, setNow, original, name, label }: {
     )
   const span = parts.find((s) => s.start <= now && now < s.end) ?? parts[parts.length - 1]
   const c = span?.clip
-  const into = span ? now - span.start : 0
-  const at = c ? Math.min(c.end, c.start + into * c.speed) : 0
-  // The caption being spoken, shown in the plan's style.
-  let caption: React.ReactNode = null
-  const cap = c && plan.show_captions && plan.captions.find((x) => x.source === c.source && x.words[0].start - 0.05 <= at && at <= x.words[x.words.length - 1].end + 0.3)
-  if (cap) {
-    const i = Math.max(0, cap.words.reduce((last, w, k) => (w.start <= at ? k : last), 0))
-    const words = cap.words.map((w) => w.text)
-    const from = plan.caption_style === 'pop' ? Math.floor(i / 3) * 3 : plan.caption_style === 'word' ? i : 0
-    const shown = plan.caption_style === 'line' ? words : words.slice(from, plan.caption_style === 'pop' ? from + 3 : i + 1)
-    caption = (
-      <p className={`demo-cap ${plan.caption_style} ${plan.caption_position} ${plan.caption_size}`}>
-        {shown.map((w, k) => <span key={k} className={from + k === i ? 'lit' : ''}>{plan.caption_style === 'line' ? w : w.toUpperCase()} </span>)}
-      </p>
-    )
-  }
-  const starts = Object.fromEntries(parts.map((s) => [s.id, s.start]))
-  const titles = plan.titles.filter((t) => {
-    const s = t.kind === 'opening' ? 0 : t.kind === 'ending' ? total - t.seconds : t.clip && t.clip in starts ? starts[t.clip] + t.offset : null
-    return s != null && s <= now && now < s + t.seconds
-  })
+  const items = onScreen(plan, parts, now, setPlan, false)
   return (
     <div className="demo-player">
       <div className={'demo-frame' + (plan.letterbox ? ' bars' : '') + (plan.blackouts.some(([a, b]) => a <= now && now < b) ? ' blackout' : '')}
         style={{ aspectRatio: `${plan.width} / ${plan.height}`, ['--band' as string]: `${Math.min(100, (plan.width / 2.39 / plan.height) * 100)}%` }}>
-        <div className={'demo-screen' + (titles.length ? ' behind' : '')}>
+        <div className={'demo-screen' + (items.length ? ' behind' : '')} style={{ filter: adjustCss(plan.adjust) }}>
           <Icon name="play" size={34} />
           <span>Your video plays here</span>
           {c && <small>{label(c)}</small>}
         </div>
-        {titles.map((t) => (
-          <div key={t.id} className={`demo-title ${t.position} ${t.kind}`} style={{ fontFamily: TITLE_FONT[plan.title_style], fontStyle: plan.title_style === 'elegant' ? 'italic' : undefined }}>
-            <strong>{t.text}</strong>{t.sub && <small>{t.sub}</small>}
-          </div>
-        ))}
-        {caption}
-        {plan.show_lyrics && plan.music && <DemoLyric plan={plan} now={now} side={c ? (c.focus_x > 0.56 ? 'left' : c.focus_x < 0.44 ? 'right' : 'center') : 'center'} />}
+        <TextLayer items={items} ratio={plan.width / plan.height} editing className="live" />
         {c && c.speed !== 1 && <span className="demo-speed">{c.speed_to ? 'Speed ramp' : c.speed < 1 ? 'Slow motion' : `${c.speed}×`}</span>}
       </div>
       <div className="demo-controls">
@@ -386,7 +424,17 @@ export function Editor({ project, refresh, close }: Props) {
   const [now, setNow] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
   const [menu, setMenu] = useState(false)
+  const [moving, setMoving] = useState(false)
   const askBox = useRef<HTMLInputElement>(null)
+  const screen = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<[number, number]>([0, 0])
+  useEffect(() => {
+    const el = screen.current
+    if (!el) return
+    const watch = new ResizeObserver(() => setBox([el.clientWidth, el.clientHeight]))
+    watch.observe(el)
+    return () => watch.disconnect()
+  })
   const video = useRef<HTMLVideoElement>(null)
   const { id, status, rendered } = project
   const montage = project.options?.mode ? project.options.mode === 'montage' : !!project.files
@@ -577,6 +625,13 @@ export function Editor({ project, refresh, close }: Props) {
                   options={[['edited', 'Edited'], ['original', several ? 'Your file' : 'Original']]}
                   onChange={(v) => setOriginal(v === 'edited' ? null : { file: original?.file ?? project.source, t: 0 })} />
                 {original && several && <span className="which">{names[original.file]}</span>}
+                {!DEMO && !original && (
+                  <button type="button" className={'small move-text' + (moving ? ' on' : '')} aria-pressed={moving}
+                    title="Drag titles, captions and lyrics anywhere on the picture"
+                    onClick={() => { setMoving(!moving); video.current?.pause() }}>
+                    <Icon name={moving ? 'check' : 'sliders'} size={14} /> {moving ? 'Done moving' : 'Move text'}
+                  </button>
+                )}
                 <span className="grow" />
                 <span className="durations">
                   {project.footage != null && <>{time(project.footage)} of {montage ? 'video' : 'footage'} <Icon name="right" size={13} /> </>}
@@ -584,14 +639,17 @@ export function Editor({ project, refresh, close }: Props) {
                 </span>
               </div>
               {DEMO ? (
-                <DemoPlayer plan={plan} parts={parts} now={now} setNow={setNow} original={original}
+                <DemoPlayer plan={plan} setPlan={setPlan} parts={parts} now={now} setNow={setNow} original={original}
                   name={original ? names[original.file] ?? original.file : ''}
                   label={(c) => montage ? `Shot ${parts.findIndex((x) => x.clip === c) + 1} · ${names[c.source] ?? c.source}` : time(c.start)} />
               ) : original && several && /\.jpg$/.test(original.file) ? (
                 <img className="still" src={sourceUrl(original.file)} alt={names[original.file]} />
               ) : (
+                <div className="screen" ref={screen}>
                 <video
                   ref={video} controls key={original ? 'o' + original.file : `v${rendered}`}
+                  style={{ filter: original ? undefined : adjustCss(plan.adjust, saved.plan.adjust) }}
+                  onPlay={() => setMoving(false)}
                   src={original ? sourceUrl(original.file) : media.result(id, rendered)}
                   onTimeUpdate={(e) => !original && setNow(e.currentTarget.currentTime)}
                   onLoadedMetadata={(e) => {
@@ -601,6 +659,23 @@ export function Editor({ project, refresh, close }: Props) {
                     }
                   }}
                 />
+                {moving && !original && (() => {
+                  // The text layer covers the picture exactly: the video is fitted inside its box.
+                  const r = plan.width / plan.height
+                  const w = Math.min(box[0], box[1] * r), h = w / r
+                  const items = onScreen(plan, parts, now, setPlan, true)
+                  return (
+                    <>
+                      <div className="move-veil" style={{ width: w, height: h, left: (box[0] - w) / 2, top: (box[1] - h) / 2 }}>
+                        <TextLayer items={items} ratio={r} editing />
+                      </div>
+                      {!items.some((x) => x.key.startsWith('title')) && plan.titles.length > 0 && (
+                        <p className="move-note">No title shows at this moment. Use the <Icon name="sliders" size={12} /> button beside a title, under Text, to jump to it.</p>
+                      )}
+                    </>
+                  )
+                })()}
+                </div>
               )}
             </div>
             <Timeline parts={parts} now={original ? 0 : now} selected={selected} pick={pick} thumb={thumb} montage={montage}
@@ -708,6 +783,21 @@ export function Editor({ project, refresh, close }: Props) {
                               </label>
                             </span>
                           )}
+                          <span className="shot-tools">
+                            <select aria-label={`Effect on shot ${i + 1}`} value={c.effect ?? 'none'} disabled={!c.enabled}
+                              onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, effect: e.target.value as ShotEffect } : x)))}>
+                              {SHOT_EFFECTS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                            </select>
+                            <select aria-label={`How shot ${i + 1} fills the frame`} value={c.fit ?? 'fill'} disabled={!c.enabled}
+                              title="Fill crops the shot to the video's shape; Whole shows all of it"
+                              onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, fit: e.target.value as Fit } : x)))}>
+                              {FITS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                            </select>
+                            <label className="check">
+                              <input type="checkbox" checked={!!c.mirror} onChange={(e) => setClips(plan.clips.map((x) => (x.id === c.id ? { ...x, mirror: e.target.checked } : x)))} />
+                              Flip
+                            </label>
+                          </span>
                         </div>
                         <div className="arrows">
                           <button className="icon-btn" aria-label={`Move shot ${i + 1} earlier`} disabled={i === 0} onClick={() => move(i, -1)}><Icon name="up" size={15} /></button>
@@ -765,6 +855,22 @@ export function Editor({ project, refresh, close }: Props) {
                       ))}
                     </div>
                   </Group>
+                  <Adjustments plan={plan} setPlan={setPlan} />
+                  <Group title="Every shot" icon="film">
+                    <span className="field-label">Shape</span>
+                    <Segmented label="How the shots fill the frame" value={plan.clips.every((c) => (c.fit ?? 'fill') === (plan.clips[0].fit ?? 'fill')) ? plan.clips[0].fit ?? 'fill' : ('' as Fit)}
+                      options={FITS.map(([v, n]) => [v, n.replace('Fill the frame', 'Fill')] as [Fit, string])}
+                      onChange={(v) => setPlan({ ...plan, clips: plan.clips.map((c) => ({ ...c, fit: v })) })} />
+                    <small className="hint">Whole keeps all of a wide shot in a tall video, over a blurred copy of itself, instead of cropping it.</small>
+                    <span className="field-label">Effect</span>
+                    <select aria-label="Effect on every shot" value={plan.clips.every((c) => (c.effect ?? 'none') === (plan.clips[0].effect ?? 'none')) ? plan.clips[0].effect ?? 'none' : 'mixed'}
+                      onChange={(e) => setPlan({ ...plan, clips: plan.clips.map((c) => ({ ...c, effect: e.target.value as ShotEffect })) })}>
+                      <option value="mixed" disabled>Different on each shot</option>
+                      {SHOT_EFFECTS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                    </select>
+                    <Switch label="Flip left to right" hint="A mirror image" checked={plan.clips.every((c) => c.mirror)}
+                      onChange={(v) => setPlan({ ...plan, clips: plan.clips.map((c) => ({ ...c, mirror: v })) })} />
+                  </Group>
                   <Group title="Transitions" icon="layers">
                     <select aria-label="Transitions" value={plan.transitions === 'auto' ? 'none' : plan.transitions}
                       onChange={(e) => setPlan({ ...plan, transitions: e.target.value as TransitionStyle })}>
@@ -801,7 +907,7 @@ export function Editor({ project, refresh, close }: Props) {
                       <small className="hint">The voice keeps its pitch.</small>
                     </Group>
                   )}
-                  {montage && <p className="hint">Slow motion, speed ramps and steadying are set per shot, under Shots.</p>}
+                  {montage && <p className="hint">Slow motion, speed ramps, steadying and each shot’s own effect are set per shot, under Shots.</p>}
                 </>
               )}
 
@@ -864,13 +970,29 @@ export function Editor({ project, refresh, close }: Props) {
                           <Segmented label="Caption size" value={plan.caption_size} options={[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]}
                             onChange={(v) => setPlan({ ...plan, caption_size: v })} />
                           <span className="field-label">Position</span>
-                          <Segmented label="Caption position" value={plan.caption_position} options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]}
-                            onChange={(v) => setPlan({ ...plan, caption_position: v })} />
+                          <Segmented label="Caption position" value={plan.caption_x != null || plan.caption_y != null ? ('' as Plan['caption_position']) : plan.caption_position}
+                            options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]}
+                            onChange={(v) => setPlan({ ...plan, caption_position: v, caption_x: null, caption_y: null })} />
+                          <small className="hint">{plan.caption_x != null || plan.caption_y != null
+                            ? 'Placed where you dragged them.' : 'Or drag them anywhere on the video with “Move text”.'}</small>
+                          <span className="field-label">Font</span>
+                          <FontPicker value={plan.caption_font} onChange={(caption_font) => setPlan({ ...plan, caption_font })}
+                            sample={plan.captions[0] ? text(plan.captions[0]) : ''} none="Classic (Arial)" label="Caption font" />
+                          <span className="field-label">Colour of the words</span>
+                          <ColourPicker value={plan.caption_color} onChange={(caption_color) => setPlan({ ...plan, caption_color })} label="Caption colour" none="White" />
+                          <span className="field-label">Colour of the word being said</span>
+                          <ColourPicker value={plan.caption_highlight} onChange={(caption_highlight) => setPlan({ ...plan, caption_highlight })} label="Highlight colour" none="Yellow" />
                         </>
                       )}
                     </Group>
                   )}
-                  <Titles plan={plan} setPlan={setPlan} now={() => (DEMO ? now : !original && video.current ? video.current.currentTime : 0)} />
+                  <Titles plan={plan} setPlan={setPlan} now={() => (DEMO ? now : !original && video.current ? video.current.currentTime : 0)}
+                    place={(at) => {
+                      if (original) setOriginal(null)
+                      setNow(at)
+                      setTimeout(() => { if (video.current) { video.current.pause(); video.current.currentTime = at } })
+                      if (!DEMO) setMoving(true)
+                    }} />
                 </>
               )}
 

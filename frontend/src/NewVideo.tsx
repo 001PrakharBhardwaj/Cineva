@@ -3,6 +3,7 @@ import {
   api, CAPTION_STYLES, INTENSITIES, LETTERING, LOOKS, size as bytes, TRANSITIONS, type CaptionStyle, type Intensity, type Look, type Options, type Preset,
   type PresetInfo, type Project, type TitleStyle, type TransitionStyle,
 } from './api'
+import { FONTS, FontPicker } from './text'
 import { Icon, Segmented, Switch } from './ui'
 
 const LANGUAGES = [['', 'Detect automatically'], ['en', 'English'], ['hi', 'Hindi'], ['bn', 'Bengali'], ['ta', 'Tamil'],
@@ -303,6 +304,13 @@ export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) 
                 Left empty, Cineva writes down what it hears, which is harder to get right in songs. You can correct any line afterwards.</small>
             </label>
           )}
+          {(o.lyrics ?? o.preset === 'lyric') && (
+            <div className="field-font">
+              <span className="field-label">Lyrics font <em>optional</em></span>
+              <FontPicker value={o.lyric_font} onChange={(lyric_font) => set({ lyric_font })}
+                sample={(o.lyrics_text ?? '').split('\n')[0] || 'Raat ki roshni'} none="Cineva’s lyric lettering" label="Lyrics font" />
+            </div>
+          )}
         </div>
       )}
     </>
@@ -404,6 +412,8 @@ export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) 
           <span className="field-label">Caption style</span>
           <Segmented label="Caption style" value={o.caption_style ?? chosen?.talking?.caption_style ?? 'line'}
             options={CAPTION_STYLES} onChange={(v) => set({ caption_style: v as CaptionStyle })} />
+          <span className="field-label">Caption font</span>
+          <FontPicker value={o.caption_font} onChange={(caption_font) => set({ caption_font })} sample="This is how" none="Classic (Arial)" label="Caption font" />
         </div>
       )}
       <div className="switches">
@@ -448,10 +458,15 @@ export function NewVideo({ created, mode = 'talking' }: { created: (p: Project) 
             onChange={(e) => set({ end_text: e.target.value || null })} />
         </label>
         <label>Lettering
-          <select value={o.title_style ?? chosen?.lettering ?? 'bold'} onChange={(e) => set({ title_style: e.target.value as TitleStyle })}>
+          <select value={o.title_style ?? chosen?.lettering ?? 'bold'} disabled={!!o.title_font} onChange={(e) => set({ title_style: e.target.value as TitleStyle })}>
             {LETTERING.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
           </select>
         </label>
+        <div className="field-font">
+          <span className="field-label">Or a font <em>{FONTS.length} to choose from</em></span>
+          <FontPicker value={o.title_font} onChange={(title_font) => set({ title_font })} sample={o.title || chosen?.hints.title || ''}
+            none="The lettering above" label="Title font" />
+        </div>
         <small className="hint">The title shows over the first seconds and the closing words over the last. You can add text at any moment once the video is made.</small>
       </fieldset>
       <Extra icon="copy" title="Copy a style" file={reference} label="Choose a video" accept="video/*,.mkv" choose={setReference}
